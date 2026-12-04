@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 DIST = os.path.join(ROOT, "dist")
 
-MODULES = ["config", "llm_client", "session", "ui_main"]
+MODULES = ["config", "llm_client", "session", "table_reader", "ui_main"]
 
 
 def embedded_files():

@@ -390,7 +390,15 @@ def read_design(info_json):
             notes.append("Model script names responses that are not in the table: " + ", ".join(missing))
     whole_plot = sorted(random_cols)[0] if random_cols else ""
     pattern = next((n for n in other if _key(n) == "pattern"), "")
-    excluded = sorted(int(x) for x in (info.get("excluded_rows") or []) if _num(x) is not None)
+    # JSL sends As List( matrix ): a column matrix can arrive as nested lists
+    ex_flat, stack = [], [info.get("excluded_rows") or []]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack.extend(x)
+        elif _num(x) is not None:
+            ex_flat.append(int(_num(x)))
+    excluded = sorted(set(ex_flat))
     design = {
         "table": _s(info.get("table")),
         "n_rows": int(_num(info.get("n_rows")) or 0),

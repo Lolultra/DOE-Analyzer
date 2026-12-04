@@ -1,0 +1,212 @@
+//////////////////////////////////////////////////////////////////////////
+//	DOE Analyzer - table_reader.jsl
+//	Read the user's DOE table: columns, column properties, values, table
+//	variables, table scripts (Model, DOE Dialog) and excluded rows.
+//	JSL only describes the table; py/doea_design.py reads the description.
+//	The user's table is only read, never changed.
+//
+//	describe_table, prop_text and column_script are DOE Interviewer's code
+//	(tested in JMP). The table script (Get Script), the Model script (Get
+//	Property) and Get Excluded Rows are checked by tools/probe_jmp.jsl; each
+//	runs in Try(), so a failure only means less information.
+//////////////////////////////////////////////////////////////////////////
+
+Names Default To Here( 1 );
+
+doea_NS:open_file_label = "Open a file ...";
+doea_NS:import_max_rows = 2000;
+
+doea_NS:open_table_file = Function( {},
+	{Default Local},
+	path = Pick File( "Open a DOE table", "", {"JMP Files|jmp", "All Files|*"}, 1, 0 );
+	If( path == "", Return( Empty() ) );
+	dt = Empty();
+	Try( dt = Open( path ), doea_NS:warn( "Could not open " || path || ":\!N" || Char( exception_msg ) ) );
+	dt;
+);
+
+// Open tables to choose from (the current one first), or a file.
+doea_NS:pick_table = Function( {},
+	{Default Local},
+	names = {};
+	cur = "";
+	Try( cur = Current Data Table() << Get Name );
+	For( i = 1, i <= N Table(), i++,
+		nm = Data Table( i ) << Get Name;
+		If( nm != "DOE Analyzer models" & !Contains( nm, "(DOE Analyzer copy)" ),
+			If( nm == cur, Insert Into( names, nm, 1 ), Insert Into( names, nm ) )
+		);
+	);
+	If( N Items( names ) == 0, Return( doea_NS:open_table_file() ) );
+	items = Insert( names, Eval List( {doea_NS:open_file_label} ) );
+	doea_NS:pick_choice = "";
+	w = New Window( "Load a DOE table",
+		<<Modal,
+		<<Return Result,
+		V List Box(
+			Text Box( "Which table holds your designed experiment?", <<Set Font Style( "Bold" ) ),
+			Spacer Box( Size( 0, 6 ) ),
+			doea_NS:pick_CB = Combo Box( items ),
+			Spacer Box( Size( 0, 6 ) ),
+			Text Box( "A table made by a JMP DOE platform, with the results entered. DOE Analyzer only reads it; the analysis will run on a hidden copy.",
+				<<Set Wrap( 380 ), <<Text Color( "Gray" ) )
+		),
+		H List Box(
+			Button Box( "OK", doea_NS:pick_choice = doea_NS:pick_CB << Get Selected ),
+			Button Box( "Cancel" )
+		)
+	);
+	If( w["Button"] != 1, Return( Empty() ) );
+	If( doea_NS:pick_choice == doea_NS:open_file_label, Return( doea_NS:open_table_file() ) );
+	Data Table( doea_NS:pick_choice );
+);
+
+// Column property as text. Properties such as Design Role( Continuous ) come
+// back as EXPRESSIONS: referencing the variable would evaluate them (and
+// fail), so they are read with Name Expr().
+doea_NS:prop_text = Function( {c, name},
+	{Default Local},
+	t = "";
+	Try(
+		p = c << Get Property( name );
+		If( !Is Empty( Name Expr( p ) ), t = Char( Name Expr( p ) ) );
+	);
+	t;
+);
+
+// The column's script as text: second, independent source for the properties.
+doea_NS:column_script = Function( {c},
+	{Default Local},
+	t = "";
+	Try(
+		sc = c << Get Script;
+		t = Char( Name Expr( sc ) );
+	);
+	t;
+);
+
+// The whole table as its script (New Table( ... ) with columns, values and
+// the table scripts). Used to read the table scripts and to make the hidden
+// copy the analysis runs on.
+doea_NS:table_script = Function( {dt},
+	{Default Local},
+	t = "";
+	Try(
+		ts = dt << Get Script;
+		t = Char( Name Expr( ts ) );
+	,
+		doea_NS:log( "Get Script of the table failed: " || Char( exception_msg ) )
+	);
+	t;
+);
+
+// Table -> associative array that doea_design.read_design understands
+doea_NS:describe_table = Function( {dt},
+	{Default Local},
+	n = N Rows( dt );
+	nr = Min( n, doea_NS:import_max_rows );
+	cols = {};
+	For( i = 1, i <= N Cols( dt ), i++,
+		c = Column( dt, i );
+		ci = Associative Array();
+		ci["name"] = c << Get Name;
+		ci["data_type"] = Char( c << Get Data Type );
+		ci["modeling_type"] = Char( c << Get Modeling Type );
+		ci["design_role"] = doea_NS:prop_text( c, "Design Role" );
+		ci["factor_changes"] = doea_NS:prop_text( c, "Factor Changes" );
+		ci["response_limits"] = doea_NS:prop_text( c, "Response Limits" );
+		ci["coding"] = doea_NS:prop_text( c, "Coding" );
+		ci["notes"] = doea_NS:prop_text( c, "Notes" );
+		ci["units"] = doea_NS:prop_text( c, "Units" );
+		ci["script"] = Left( doea_NS:column_script( c ), 4000 );
+		// whole column at once (a cell-by-cell loop is slow for large tables)
+		vals = {};
+		Try( vals = c << Get Values, doea_NS:log( "could not read the values of column " || Char( ci["name"] ) ) );
+		If( Is Matrix( vals ),
+			If( N Rows( vals ) > nr, vals = vals[1 :: nr] );
+			// numbers as JSON: independent of the decimal separator of the JMP language
+			ci["values_kind"] = "json";
+			ci["values_text"] = "";
+			Try( ci["values_text"] = As JSON Expr( As List( vals ) ) );
+			If( ci["values_text"] == "",
+				ci["values_kind"] = "matrix";
+				ci["values_text"] = Char( vals );
+			);
+		,
+			If( Is List( vals ),
+				If( N Items( vals ) > nr, vals = vals[Index( 1, nr )] );
+				ci["values_kind"] = "list";
+				ci["values_text"] = As JSON Expr( vals );
+			,
+				ci["values_kind"] = "list";
+				ci["values_text"] = "[]";
+			)
+		);
+		Insert Into( cols, ci );
+	);
+	tv = Associative Array();
+	Try(
+		tvn = dt << Get Table Variable Names;
+		For( k = 1, k <= N Items( tvn ), k++,
+			val = dt << Get Table Variable( tvn[k] );
+			tv[Char( tvn[k] )] = If( Is String( val ), val, Char( val ) );
+		)
+	);
+	info = Associative Array();
+	info["table_vars"] = tv;
+	info["table"] = dt << Get Name;
+	info["n_rows"] = nr;
+	info["columns"] = cols;
+	// table scripts: the whole table script, and the Model script on its own
+	// (two independent sources; doea_design uses what it can read)
+	info["table_script"] = doea_NS:table_script( dt );
+	ms = "";
+	Try( mp = dt << Get Property( "Model" ); ms = Char( Name Expr( mp ) ) );
+	info["model_script"] = ms;
+	ex = {};
+	Try( ex = As List( dt << Get Excluded Rows ) );
+	info["excluded_rows"] = ex;
+	info;
+);
+
+// Load a table into the analysis (asks first if one is loaded already).
+doea_NS:on_load_table = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	v = doea_NS:py_view();
+	If( v["has_table"] == 1,
+		If( !doea_NS:confirm( "Load another table", "Start a new analysis with another table? The current analysis is replaced (save the session first to keep it)." ),
+			Return( 0 )
+		)
+	);
+	dt = doea_NS:pick_table();
+	If( Is Empty( dt ), Return( 0 ) );
+	info = doea_NS:describe_table( dt );
+	doea_info = As JSON Expr( info );
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	Python Send( doea_info );
+	r = doea_NS:py( "doea_core.load_table(doea_state, doea_info)" );
+	If( doea_NS:py_failed( r ), Return( 0 ) );
+	If( r["ok"] != 1,
+		doea_NS:log( "load of '" || info["table"] || "' failed: " || r["error"] );
+		doea_NS:warn( "Could not use '" || info["table"] || "'.\!N\!N" || r["error"] );
+		Return( 0 );
+	);
+	doea_NS:state_json = r["state_json"];
+	doea_NS:history_json = "[]";
+	doea_NS:jmp_session = "";
+	doea_NS:started = 0;		// the conversation starts again for the new table
+	doea_NS:table_ref = dt;
+	doea_NS:chat_add( "system", "Loaded **" || info["table"] || "**: " || r["summary"] || ". The table is only read; it is not changed.", "" );
+	If( r["n_errors"] > 0,
+		doea_NS:chat_add( "system", "The data check found " || Char( r["n_errors"] ) || " problem(s) to solve before an analysis makes sense: see Checks on the right.", "" )
+	);
+	doea_NS:refresh();
+	If( doea_NS:connected,
+		doea_NS:start_context(),
+		doea_NS:chat_add( "system", "Select a model at the top to start the guided analysis.", "" );
+		doea_NS:refresh_view( 0 );
+	);
+	1;
+);

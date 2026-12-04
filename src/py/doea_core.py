@@ -317,11 +317,30 @@ def preview(state_json):
     return json.dumps(build_payload(state_json), ensure_ascii=False, indent=1)
 
 
-def _payload_text(st_json, compact):
+# what is left out first when a prompt must fit the JMP-provided model's limit
+_SHRINK = ["data_table", "flagged_runs", "decisions", "data_check_stats", "fit_checks", "data_check"]
+
+
+def _payload_text(st_json, compact, budget=0):
+    """The analysis section as JSON. With a budget (characters), parts are left
+    out in the order of _SHRINK, and the model is told what was left out:
+    a JSON text is never cut in the middle."""
     pl = build_payload(st_json)
-    if compact:
-        return json.dumps(pl, ensure_ascii=False, separators=(",", ":"))
-    return json.dumps(pl, ensure_ascii=False, indent=1)
+
+    def text(p):
+        if compact:
+            return json.dumps(p, ensure_ascii=False, separators=(",", ":"))
+        return json.dumps(p, ensure_ascii=False, indent=1)
+
+    t = text(pl)
+    for key in _SHRINK:
+        if not budget or len(t) <= budget:
+            break
+        if key in pl:
+            pl.pop(key)
+            pl.setdefault("not_sent", []).append("%s (left out: prompt size limit of the selected model)" % key)
+            t = text(pl)
+    return t
 
 
 def build_request(state_json, history_json, user_text, system_text, compact=0, max_chars=0, keep_turns=6):
@@ -331,7 +350,8 @@ def build_request(state_json, history_json, user_text, system_text, compact=0, m
     max_chars = int(max_chars or 0)
     keep_turns = int(keep_turns or 0)
     history = loads(history_json, [])
-    user_msg = "[ANALYSIS]\n" + _payload_text(state_json, compact) + "\n[USER]\n" + (_s(user_text) or "(no answer)")
+    budget = max(1500, max_chars - len(_s(system_text)) - len(_s(user_text)) - 400) if max_chars else 0
+    user_msg = "[ANALYSIS]\n" + _payload_text(state_json, compact, budget) + "\n[USER]\n" + (_s(user_text) or "(no answer)")
     hist = history[-2 * keep_turns:] if keep_turns else []
     while hist and hist[0].get("role") != "user":
         hist = hist[1:]

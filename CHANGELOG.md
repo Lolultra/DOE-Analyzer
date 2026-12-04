@@ -1,7 +1,33 @@
 # Changelog
 
-## Unreleased
-Analysis core in Python (not used by the window yet; pure functions with tests):
+## 0.2.0 - 2026-12-04
+Guide window: load a DOE table, context interview, data check.
+- Load DOE table...: pick an open table (the current one first) or a file.
+  The add-in reads columns, column properties, values, table variables, the
+  table script, the Model script and excluded rows; the table is not changed.
+  The DOE table panel shows the design, the factors and responses with their
+  ranges and goals, and the planned model.
+- Context: the model asks one question at a time about the goal, what
+  happened during the runs, the most important response and the smallest
+  change that matters; answers are kept in the analysis.
+- Continue: goes to the next step. Before the data check the add-in asks
+  what the model may see from this table: results computed by JMP, values of
+  flagged runs, the whole data table (nothing ticked by default). The choice
+  is recorded in the session and the summary; a new table asks again.
+- Data check: rule-based findings in the Checks panel with a confidence
+  banner (low / medium / high); the model explains them and asks about
+  flagged runs.
+- Preview what is sent: the exact analysis section of every request.
+- Summary: Markdown summary of design, context, checks, models, decisions,
+  model used and what was sent; Save as Markdown.
+- Model changes panel (cards with Accept / Reject) ready for the reduction step.
+- Every number in a model reply must be a reference to JMP's results;
+  replies with unknown references, wrong claims or typed statistics are sent
+  back for repair (up to 2 times).
+- Fitting and the later steps follow once tools/probe_jmp.jsl and the
+  recordings have verified the JSL they need.
+
+Analysis core in Python (pure functions with tests):
 - doea_jsl: a tolerant reader for the JSL that JMP writes into tables (Model
   script, DOE Dialog, table scripts); tested on DOE Interviewer's JMP 19
   recordings.

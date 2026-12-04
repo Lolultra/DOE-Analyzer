@@ -12,8 +12,20 @@ on its first start.
 
 ## Status
 
-Version 0.1.0 sets up the window, the model connection and the settings.
-Loading a DOE table and the guided analysis arrive in the next versions.
+Version 0.2.0 covers steps 0 to 2: load the DOE table, the context
+questions and the data check. Fitting and the later steps follow once the
+JMP scripts they need are verified.
+
+## How to use
+
+1. Select a model at the top (Configure models... to set up keys).
+2. Load DOE table... on the right: pick the table made by a JMP DOE platform,
+   with the results entered. DOE Analyzer only reads it.
+3. Answer the questions about the experiment in the chat.
+4. Press Continue to go to the next step. Before the data check you choose
+   what the model may see from this table (nothing is ticked by default).
+5. Preview what is sent shows the exact content of every request; Summary
+   shows everything found so far and saves it as Markdown.
 
 ## The analysis path
 

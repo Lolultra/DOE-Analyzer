@@ -93,6 +93,8 @@ info2 = dict(info)
 info2.pop("table_script")
 r2 = D.read_design(json.dumps(info2))
 assert r2["ok"] == 1 and r2["design"]["model"]["ok"] == 1 and r2["design"]["design_type"] == ""
+info3 = dict(info, excluded_rows=[[3], [7.0], [3]])          # As List( column matrix ) from JSL
+assert D.read_design(json.dumps(info3))["design"]["excluded_rows"] == [3, 7]
 
 split = FT.describe(strip_comments(FT.read("synthetic_split_plot.jsl")))
 rs = D.read_design(json.dumps(split))
@@ -332,6 +334,18 @@ for i in range(8):
     hist = core.add_history(hist, "[ANALYSIS]\n{...}\n[USER]\n" + "answer " * 40, json.dumps({"message": "m" * 300}))
 req = core.build_request(sfj, hist, "next", "S" * 2500, 1, 7800, 3)
 assert req["n_chars"] <= 7800, req["n_chars"]
+# a big table with the whole-table consent: parts are left out, the JSON is never cut
+big = json.loads(stt)
+n0 = big["design"]["n_rows"]
+for k in big["data"]:
+    big["data"][k] = big["data"][k] * 8
+big["design"]["n_rows"] = n0 * 8
+reqb = core.build_request(json.dumps(big), "[]", "Start", "S" * 1500, 1, 7800, 3)
+payload = reqb["user_message"].split("[ANALYSIS]\n", 1)[1].split("\n[USER]", 1)[0]
+pj = json.loads(payload)
+assert reqb["truncated"] == 0 and reqb["n_chars"] <= 7800 and "data_table" not in pj, reqb["n_chars"]
+assert any("prompt size limit" in x for x in pj["not_sent"])
+assert "data_table" in core.build_payload(json.dumps(big))          # the full payload is unchanged
 up = core.ui_update(sfj, "[]", 0, "{}")
 assert jsl_ok(up) and up["changed"]["checks"] == 1 and up["changed"]["table"] == 1
 md = core.summary_markdown(pr["state_json"])
