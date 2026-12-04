@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+- Import DOE Interviewer session... (DOE table panel): process, objective,
+  expected effects, prior knowledge, factor notes, response goals and the
+  expected noise come into the context the model sees. The objective becomes
+  the goal; the most important response is taken from the importances.
+  Notes in the chat: responses planned but not in the table, goals that
+  differ between table and interview, the expected noise. The import is kept
+  when the table is loaded afterwards.
+- Rule check after a fit: residual noise (RMSE) more than twice the noise
+  expected in the interview -> warning; below half -> note.
+- Data notice: an imported DOE Interviewer session is sent too.
+
 ## 0.2.0 - 2026-12-04
 Guide window: load a DOE table, context interview, data check.
 - Load DOE table...: pick an open table (the current one first) or a file.

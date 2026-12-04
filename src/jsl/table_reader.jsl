@@ -210,3 +210,27 @@ doea_NS:on_load_table = Function( {},
 	);
 	1;
 );
+
+// Context from a DOE Interviewer session: process, objective, expected
+// effects, prior knowledge, response goals. Definitions only.
+doea_NS:on_import_session = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	dir = doea_NS:py( "doea_core.interviewer_sessions_dir()" );
+	If( !Is String( dir ), dir = "" );
+	path = Pick File( "Open a DOE Interviewer session", dir, {"JSON Files|json", "All Files|*"}, 1, 0 );
+	If( path == "", Return( 0 ) );
+	doea_txt = Load Text File( path );
+	doea_state = doea_NS:state_json;
+	Python Send( doea_txt );
+	Python Send( doea_state );
+	r = doea_NS:py( "doea_core.import_interviewer_session(doea_state, doea_txt)" );
+	If( doea_NS:py_failed( r ), Return( 0 ) );
+	If( r["ok"] != 1, doea_NS:warn( r["error"] ); Return( 0 ) );
+	doea_NS:state_json = r["state_json"];
+	msg = "Imported the DOE Interviewer session: " || r["summary"] || ".";
+	For( i = 1, i <= N Items( r["notes"] ), i++, msg = msg || "\!N- " || r["notes"][i] );
+	doea_NS:chat_add( "system", msg, "" );
+	doea_NS:refresh();
+	1;
+);

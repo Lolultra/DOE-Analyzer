@@ -44,7 +44,8 @@ AI_DISCLAIMER = ("DOE Analyzer uses a large language model (LLM) to explain the 
 
 # What reaches the model. Keep this accurate.
 DATA_NOTICE = ("DOE Analyzer sends to the selected model provider: the design definition (factor and response "
-               "names, ranges, units, goals, limits, model terms), your answers and notes, and, after you agree, "
+               "names, ranges, units, goals, limits, model terms), your answers and notes, an imported DOE Interviewer "
+               "session, and, after you agree, "
                "results that JMP computed from your measured data: model statistics, effect estimates and "
                "p-values, predicted optimum settings and values, and the findings of the data checks. If you also "
                "agree, the settings and measured values of individual runs that the checks flag are sent, or, as a "
@@ -137,10 +138,14 @@ def load_table(state_json, info_json):
     design = r["design"]
     keep_env = st["environment"]
     keep_ctx = st["context"] if st.get("table") == design["table"] else None
+    keep_iv = (st.get("context") or {}).get("interviewer")
     st = json.loads(new_state())
     st["environment"] = keep_env
     if keep_ctx:
         st["context"] = keep_ctx
+    elif keep_iv:
+        st["context"]["interviewer"] = keep_iv
+        st["context"]["goal"] = keep_iv.get("objective", "")
     st["table"] = design["table"]
     st["design"] = design
     st["data"] = r["data"]
@@ -228,6 +233,63 @@ def apply_proposal(state_json, pid, action):
     if text:
         st["decisions"].append(text)
     return {"ok": 1, "error": "", "state_json": _dump(st), "text": text}
+
+
+def import_interviewer_session(state_json, text):
+    """Context from a DOE Interviewer session file (JSON): process, objective,
+    expected effects, prior knowledge, response goals and expected noise.
+    Definitions only; DOE Interviewer never holds measured values."""
+    from doea_util import fmt
+    st = _load_state(state_json)
+    try:
+        d = json.loads(text)
+    except Exception as e:
+        return {"ok": 0, "error": "could not read the file: %s" % e, "state_json": _dump(st)}
+    if not isinstance(d, dict) or d.get("app") != "DOE Interviewer" or not isinstance(d.get("state"), dict):
+        return {"ok": 0, "error": "This is not a DOE Interviewer session file.", "state_json": _dump(st)}
+    s = d["state"]
+    proj = s.get("project") or {}
+    resp = []
+    for r in s.get("responses") or []:
+        if not isinstance(r, dict) or not _s(r.get("name")) or r.get("status") == "rejected":
+            continue
+        resp.append({k: r.get(k) for k in ("name", "goal", "lower_limit", "upper_limit", "target", "importance",
+                                          "noise_sd", "measurement", "units") if r.get(k) not in (None, "", [])})
+    fac = [{"name": _s(f.get("name")), "notes": _s(f.get("notes"))} for f in s.get("factors") or []
+           if isinstance(f, dict) and _s(f.get("notes")) and f.get("status") != "rejected"]
+    iv = {"industry": _s(proj.get("industry")), "process": _s(proj.get("process")),
+          "objective": _s(proj.get("objective")), "stage": _s(proj.get("stage")),
+          "expected_effects": [_s(x) for x in (s.get("constraints") or {}).get("expected_effects") or [] if _s(x)],
+          "prior_knowledge": [_s(x) for x in s.get("prior_knowledge") or [] if _s(x)],
+          "responses": resp, "factor_notes": fac}
+    rec = s.get("recommendation") or {}
+    if isinstance(rec, dict) and _s(rec.get("design_family")):
+        iv["recommended_design"] = _s(rec.get("design_family"))
+    st["context"]["interviewer"] = {k: v for k, v in iv.items() if v not in ("", [], None)}
+    if not st["context"]["goal"] and iv["objective"]:
+        st["context"]["goal"] = iv["objective"]
+    ranked = sorted([r for r in resp if _num(r.get("importance")) is not None], key=lambda r: -_num(r["importance"]))
+    if not st["context"]["important_response"] and len(ranked) > 1 and _num(ranked[0]["importance"]) > _num(ranked[1]["importance"]):
+        st["context"]["important_response"] = ranked[0]["name"]
+    notes = []
+    d_names = {r["name"] for r in (st.get("design") or {}).get("responses") or []}
+    if d_names:
+        missing = [r["name"] for r in resp if r["name"] not in d_names]
+        if missing:
+            notes.append("Responses planned in the interview but not in the table: " + ", ".join(missing) + ".")
+        for r in (st.get("design") or {}).get("responses") or []:
+            ir = next((x for x in resp if x["name"] == r["name"]), None)
+            if ir and r.get("has_limits") and ir.get("goal") and _s(ir["goal"]) != _s(r.get("goal")):
+                notes.append("%s: the table's goal is %s, the interview planned %s." % (r["name"], r.get("goal"), ir["goal"]))
+    for r in resp:
+        if _num(r.get("noise_sd")) is not None:
+            notes.append("%s: the interview expected a noise standard deviation of about %s %s; the first fit "
+                         "will show whether that holds." % (r["name"], fmt(_num(r["noise_sd"])), _s(r.get("units"))))
+    st["decisions"].append("Imported the DOE Interviewer session (%s)." % (iv["process"] or iv["objective"] or "no title"))
+    return {"ok": 1, "error": "", "state_json": _dump(st), "notes": notes,
+            "summary": "%s%s; %d expected effects, %d prior facts, %d responses" % (
+                iv["process"] or "Interview", " - " + iv["objective"] if iv["objective"] else "",
+                len(iv["expected_effects"]), len(iv["prior_knowledge"]), len(resp))}
 
 
 # ---------------------------------------------------------------------------
@@ -873,6 +935,13 @@ def config_dir():
     path = _app_dir("DOE Analyzer")
     os.makedirs(os.path.join(path, "sessions"), exist_ok=True)
     return path.replace("\\", "/") + "/"
+
+
+def interviewer_sessions_dir():
+    """DOE Interviewer's sessions folder ('' if it does not exist)."""
+    import os
+    p = os.path.join(_app_dir("DOE Interviewer"), "sessions")
+    return p.replace("\\", "/") + "/" if os.path.isdir(p) else ""
 
 
 def interviewer_models():
