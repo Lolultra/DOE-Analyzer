@@ -292,6 +292,23 @@ def import_interviewer_session(state_json, text):
                 len(iv["expected_effects"]), len(iv["prior_knowledge"]), len(resp))}
 
 
+def next_steps(state_json):
+    """Rule-based recommendations for the next experiment (doea_next)."""
+    import doea_next as N
+    st = _load_state(state_json)
+    checks = list(st.get("checks") or []) + list(st.get("fit_checks") or [])
+    return N.next_experiment(st.get("design"), _latest_facts(st), checks, (), is_pro(st), st["settings"]["alpha"])
+
+
+def export_interviewer_session(state_json):
+    """What was learned, as a DOE Interviewer session file (JSON text)."""
+    import doea_next as N
+    st = _load_state(state_json)
+    if not st.get("design"):
+        return ""
+    return N.interviewer_session(st, next_steps(state_json) if st.get("facts") else [])
+
+
 # ---------------------------------------------------------------------------
 # what the model sees (the ONE place that decides; keep DATA_NOTICE in line)
 # ---------------------------------------------------------------------------

@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+- Export for DOE Interviewer... (bottom row): saves what was learned as a DOE
+  Interviewer session (factors with their ranges, responses with goals and
+  the measured noise, active effects as expected effects, run notes and
+  findings as prior knowledge, the recommended next step). DOE Interviewer
+  opens it with Load session... (tested with DOE Interviewer's own reader).
+- Rules for the last stages, ready for the Profiler step (doea_next): best
+  settings on the edge of the tested range or outside it, low desirability,
+  prediction intervals wider than the response limits; confirmation plan and
+  check of confirmation results against JMP's prediction interval; next
+  experiment (augment to a response surface, extend a range, optimize the
+  active factors after screening, replicate, check the measurement, Bayesian
+  Optimization in JMP Pro, or confirm and document).
 - Import DOE Interviewer session... (DOE table panel): process, objective,
   expected effects, prior knowledge, factor notes, response goals and the
   expected noise come into the context the model sees. The objective becomes
