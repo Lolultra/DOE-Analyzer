@@ -1,0 +1,167 @@
+//////////////////////////////////////////////////////////////////////////
+//	DOE Analyzer - session.jsl
+//	Analysis state (owned here, in JSL), disclaimer, chat, sessions.
+//
+//	doea_NS:state_json    the analysis state (JSON string, see doea_core)
+//	doea_NS:chat_json     what the chat window shows
+//	doea_NS:history_json  user/assistant messages sent back to the model
+//	The Python layer (py/doea_core.py) only transforms these strings.
+//////////////////////////////////////////////////////////////////////////
+
+Names Default To Here( 1 );
+
+doea_NS:languages = {"Match my language", "English", "German", "French", "Spanish", "Italian", "Portuguese", "Japanese", "Chinese", "Korean"};
+doea_NS:levels = {"Beginner", "Intermediate", "Expert"};
+
+// Tell the core which JMP edition runs (Pro-only platforms) and which model
+// is selected (shown in the summary: explanations depend on it).
+doea_NS:sync_environment = Function( {},
+	{Default Local},
+	prod = "";
+	Try( prod = Char( JMP Product Name() ) );
+	ver = "";
+	Try( ver = Char( JMP Version() ) );
+	doea_state = doea_NS:state_json;
+	doea_prod = prod;
+	doea_ver = ver;
+	doea_mname = doea_NS:model;
+	// short names like "Claude": add the model ID actually used
+	Try(
+		mid = doea_NS:models[doea_NS:model]["model"];
+		If( mid != "" & mid != doea_NS:model, doea_mname = doea_NS:model || " (" || mid || ")" );
+	);
+	Python Send( doea_state );
+	Python Send( doea_prod );
+	Python Send( doea_ver );
+	Python Send( doea_mname );
+	s = doea_NS:py( "doea_core.set_environment(doea_state, doea_prod, doea_ver, doea_mname)" );
+	If( Is String( s ), doea_NS:state_json = s );
+);
+
+// The file name carries the notice version: raise it when the wording changes
+// in a way users must see, so the notice shows once more.
+doea_NS:disclaimer_file = Function( {}, doea_NS:config_dir || "ai_disclaimer_accepted_v1.txt" );
+
+// Shown at first start (and from the "About AI use" button). "Do not show
+// again" is remembered in the user's settings folder.
+doea_NS:show_disclaimer = Function( {force},
+	{Default Local},
+	If( !force & File Exists( doea_NS:disclaimer_file() ), Return( 1 ) );
+	v = doea_NS:py_view();
+	txt = If( Is Associative Array( v ), v["disclaimer"], "DOE Analyzer uses an LLM. Think critically and verify its output." );
+	data_txt = If( Is Associative Array( v ), v["data_notice"], "The design definition and your answers are sent to the selected model provider. Use only a provider approved for this information." );
+	doea_NS:dlg_dontshow = 0;
+	New Window( "DOE Analyzer - AI use",
+		<<Modal,
+		Panel Box( "This add-in uses AI (a large language model)",
+			V List Box(
+				Text Box( txt, <<Set Wrap( 480 ) ),
+				Spacer Box( Size( 0, 6 ) ),
+				Text Box( "What the model sees", <<Set Font Style( "Bold" ) ),
+				Text Box( data_txt, <<Set Wrap( 480 ) ),
+				Spacer Box( Size( 0, 6 ) ),
+				Text Box( "Good to know:", <<Set Font Style( "Bold" ) ),
+				Text Box(
+					"- JMP computes every number; the model explains them.\!N" ||
+					"- Every number in an explanation is filled in from JMP's results, and the add-in checks the model's statements against them.\!N" ||
+					"- Model changes are proposed as cards; nothing changes until you accept.",
+					<<Set Wrap( 480 )
+				),
+				Spacer Box( Size( 0, 6 ) ),
+				doea_NS:dontshow_CB = Check Box( {"Do not show this again"} )
+			)
+		),
+		// JMP closes a modal window only with a button named OK / Cancel (it adds
+		// its own OK otherwise), so the one button is "OK": it saves the checkbox
+		// state and closes the dialog.
+		H List Box(
+			Button Box( "OK",
+				doea_NS:dlg_dontshow = N Items( doea_NS:dontshow_CB << Get Selected ) > 0
+			)
+		)
+	);
+	If( doea_NS:dlg_dontshow == 1,
+		Try( Save Text File( doea_NS:disclaimer_file(), "accepted " || Char( Today() ) ) )
+	);
+	1;
+);
+
+doea_NS:reset_analysis = Function( {},
+	{Default Local},
+	s = doea_NS:py( "doea_core.new_state()" );
+	If( Is String( s ), doea_NS:state_json = s );
+	doea_NS:chat_json = "[]";
+	doea_NS:history_json = "[]";
+	doea_NS:jmp_session = "";
+	doea_NS:busy = 0;
+	doea_NS:started = 0;
+	doea_NS:sync_environment();
+);
+
+//_____ thin wrappers around doea_core _____________________________________//
+
+doea_NS:py_view = Function( {},
+	{Default Local},
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	doea_NS:py( "doea_core.view(doea_state)" );
+);
+
+doea_NS:chat_add = Function( {role, text, question},
+	{Default Local},
+	doea_chat = doea_NS:chat_json;
+	doea_role = role;
+	doea_text = text;
+	doea_q = question;
+	Python Send( doea_chat );
+	Python Send( doea_role );
+	Python Send( doea_text );
+	Python Send( doea_q );
+	r = doea_NS:py( "doea_core.add_chat(doea_chat, doea_role, doea_text, doea_q)" );
+	If( Is String( r ), doea_NS:chat_json = r );
+);
+
+//_____ sessions ___________________________________________________________//
+
+doea_NS:save_session = Function( {},
+	{Default Local},
+	path = Pick File( "Save analysis session", doea_NS:sessions_dir, {"JSON Files|json", "All Files|*"}, 1, 1, "DOE analysis.json" );
+	If( path == "", Return( 0 ) );
+	doea_state = doea_NS:state_json;
+	doea_chat = doea_NS:chat_json;
+	doea_hist = doea_NS:history_json;
+	doea_mname = doea_NS:model;
+	Python Send( doea_state );
+	Python Send( doea_chat );
+	Python Send( doea_hist );
+	Python Send( doea_mname );
+	txt = doea_NS:py( "doea_core.make_session(doea_state, doea_chat, doea_hist, doea_mname)" );
+	If( Is String( txt ),
+		Save Text File( path, txt );
+		Caption( "Session saved" );
+		Wait( 1.5 );
+		Caption( Remove );
+	);
+	1;
+);
+
+doea_NS:load_session = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	path = Pick File( "Open analysis session", doea_NS:sessions_dir, {"JSON Files|json", "All Files|*"}, 1, 0 );
+	If( path == "", Return( 0 ) );
+	doea_txt = Load Text File( path );
+	Python Send( doea_txt );
+	r = doea_NS:py( "doea_core.read_session(doea_txt)" );
+	If( doea_NS:py_failed( r ), Return( 0 ) );
+	If( r["ok"] != 1, doea_NS:warn( r["error"] ); Return( 0 ) );
+	doea_NS:state_json = r["state_json"];
+	doea_NS:chat_json = r["chat_json"];
+	doea_NS:history_json = r["history_json"];
+	doea_NS:jmp_session = "";
+	doea_NS:started = 1;
+	doea_NS:sync_environment();
+	doea_NS:chat_add( "system", "Session loaded from " || path || ". Connect a model to continue.", "" );
+	doea_NS:refresh();
+	1;
+);

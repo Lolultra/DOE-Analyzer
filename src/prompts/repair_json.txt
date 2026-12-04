@@ -1,0 +1,7 @@
+Your previous reply could not be used by the app. Problems:
+{{ERRORS}}
+
+Your previous reply was:
+{{BAD_REPLY}}
+
+Send the SAME content again as ONE valid JSON object that follows the envelope schema from your instructions. No text before or after the JSON, no code fences, no comments, no trailing commas.

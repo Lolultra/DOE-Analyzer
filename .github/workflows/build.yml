@@ -1,0 +1,43 @@
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install optional test dependency (Markdown rendering)
+        run: pip install markdown
+
+      - name: Build and run all checks
+        run: python tests/run_all.py
+
+      - name: Upload add-in and standalone script
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOE-Analyzer-${{ github.sha }}
+          path: |
+            dist/DOEAnalyzer.jmpaddin
+            dist/DOE_Analyzer_standalone.jsl
+
+      - name: Publish release (tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/DOEAnalyzer.jmpaddin dist/DOE_Analyzer_standalone.jsl \
+            --title "DOE Analyzer ${GITHUB_REF_NAME}" --generate-notes

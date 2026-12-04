@@ -1,0 +1,347 @@
+//////////////////////////////////////////////////////////////////////////
+//	DOE Analyzer - tools/probe_jmp.jsl
+//
+//	Tries the JSL calls DOE Analyzer will build on and writes what JMP
+//	answers into one folder that you send back. Every step runs inside
+//	Try(), so a failing step is recorded and the probe goes on.
+//
+//	How to use (JMP 19, about 5 minutes):
+//	1. Open a DOE table made by a JMP DOE platform, with the responses
+//	   filled in. Confidential data? Use a design table with simulated
+//	   responses instead (DOE dialog: Simulate Responses).
+//	2. Make it the current table (click into it), then open this file in
+//	   JMP and run it (Ctrl+R).
+//	3. Zip the folder it names at the end and send it, plus a screenshot
+//	   of the report window it opens.
+//
+//	Your table is not changed: the probe makes a hidden copy and fits the
+//	table's Model script on the copy. The folder holds the table (with its
+//	values) and the report, so treat it like the table itself.
+//////////////////////////////////////////////////////////////////////////
+
+Names Default To Here( 1 );
+
+If( Namespace Exists( "doea_probe" ), Namespace( "doea_probe" ) << Delete );
+New Namespace( "doea_probe" );
+doea_probe:txt = "DOE Analyzer probe\!N";
+doea_probe:n_ok = 0;
+doea_probe:n_fail = 0;
+
+// one result: step name, OK or FAILED: ..., detail text
+doea_probe:add = Function( {step, status, detail},
+	doea_probe:txt = doea_probe:txt || "\!N== " || step || " ==\!N" || status || "\!N" || detail || "\!N";
+	If( status == "OK", doea_probe:n_ok++, doea_probe:n_fail++ );
+	Write( "\!NDOE Analyzer probe: " || step || ": " || status );
+	1;
+);
+
+//_____ output folder _______________________________________________________//
+
+doea_probe:dir = Convert File Path( "$DOCUMENTS" );
+If( Right( doea_probe:dir, 1 ) != "/", doea_probe:dir = doea_probe:dir || "/" );
+doea_probe:dir = doea_probe:dir || "DOE Analyzer probe/";
+If( !Directory Exists( doea_probe:dir ), Create Directory( doea_probe:dir ) );
+
+//_____ which table _________________________________________________________//
+
+dt = Empty();
+Try( dt = Current Data Table() );
+If( Is Empty( dt ),
+	New Window( "DOE Analyzer probe",
+		<<Modal,
+		Text Box( "Open a DOE table made by a JMP DOE platform (responses filled in or simulated), click into it and run the probe again.", <<Set Wrap( 420 ) ),
+		H List Box( Button Box( "OK" ) )
+	);
+	Stop();
+);
+dt_name = dt << Get Name;
+w0 = New Window( "DOE Analyzer probe",
+	<<Modal,
+	<<Return Result,
+	Text Box( "The probe uses the table '" || dt_name || "'.\!N\!N" ||
+		"It makes a hidden copy, fits the table's Model script on the copy and reads the report. Your table is not changed.\!N\!N" ||
+		"Results go to:\!N" || doea_probe:dir || "\!N\!N" ||
+		"The folder will hold the table with its values and the report. Click OK to start.",
+		<<Set Wrap( 460 )
+	),
+	H List Box( Button Box( "OK" ), Button Box( "Cancel" ) )
+);
+If( w0["Button"] != 1, Stop() );
+
+//_____ 1. environment ______________________________________________________//
+
+prod = "?";
+Try( prod = Char( JMP Product Name() ) );
+doea_probe:add( "JMP", "OK", JMP Version() || " | " || prod || " | " || If( Host Is( "Windows" ), "Windows", "Mac" ) );
+doea_probe:add( "Number text", "OK", "Char( 1.5 ) = " || Char( 1.5 ) || " | As JSON Expr = " || As JSON Expr( As List( [1.5, 2.25] ) ) );
+Try(
+	Python Submit( "import sys\!ndoea_probe_pyv = sys.version\!n" );
+	doea_probe:add( "Python", "OK", Python Get( doea_probe_pyv ) ),
+	doea_probe:add( "Python", "FAILED: " || Char( exception_msg ), "" )
+);
+
+//_____ 2. the table ________________________________________________________//
+
+doea_probe:add( "Table", "OK", dt_name || " | rows " || Char( N Rows( dt ) ) || " | columns " || Char( N Cols( dt ) ) );
+
+r = "";
+Try(
+	For( i = 1, i <= N Cols( dt ), i++,
+		c = Column( dt, i );
+		dr = "";
+		rl = "";
+		cd = "";
+		Try( p = c << Get Property( "Design Role" ); If( !Is Empty( Name Expr( p ) ), dr = Char( Name Expr( p ) ) ) );
+		Try( p = c << Get Property( "Response Limits" ); If( !Is Empty( Name Expr( p ) ), rl = Char( Name Expr( p ) ) ) );
+		Try( p = c << Get Property( "Coding" ); If( !Is Empty( Name Expr( p ) ), cd = Char( Name Expr( p ) ) ) );
+		r = r || (c << Get Name) || " | " || Char( c << Get Data Type ) || " | " || Char( c << Get Modeling Type ) ||
+			" | role: " || dr || " | limits: " || rl || " | coding: " || cd || "\!N";
+	);
+	doea_probe:add( "Columns and properties", "OK", r ),
+	doea_probe:add( "Columns and properties", "FAILED: " || Char( exception_msg ), r )
+);
+
+Try(
+	sn = dt << Get Table Script Names;
+	doea_probe:add( "Get Table Script Names", "OK", Char( sn ) ),
+	doea_probe:add( "Get Table Script Names", "FAILED: " || Char( exception_msg ), "" )
+);
+
+model_txt = "";
+Try(
+	mp = dt << Get Property( "Model" );
+	model_txt = Char( Name Expr( mp ) );
+	doea_probe:add( "Get Property( Model )", If( model_txt != "", "OK", "FAILED: empty" ), model_txt ),
+	doea_probe:add( "Get Property( Model )", "FAILED: " || Char( exception_msg ), "" )
+);
+
+table_txt = "";
+Try(
+	ts = dt << Get Script;
+	table_txt = Char( Name Expr( ts ) );
+	Save Text File( doea_probe:dir || "probe_table_script.jsl", table_txt );
+	doea_probe:add( "Get Script (table)", "OK",
+		"length " || Char( Length( table_txt ) ) || " | contains New Script: " || Char( Contains( table_txt, "New Script" ) > 0 ) ||
+		" | starts with: " || Left( table_txt, 60 ) || " | saved as probe_table_script.jsl" ),
+	doea_probe:add( "Get Script (table)", "FAILED: " || Char( exception_msg ), "" )
+);
+
+Try(
+	ex = dt << Get Excluded Rows;
+	doea_probe:add( "Get Excluded Rows", "OK", "rows: " || As JSON Expr( As List( ex ) ) ),
+	doea_probe:add( "Get Excluded Rows", "FAILED: " || Char( exception_msg ), "" )
+);
+
+//_____ 3. hidden copy (from the table script, with Invisible) ______________//
+
+dt2 = Empty();
+copy_txt = "";
+If( table_txt != "",
+	Try(
+		doea_probe_t = table_txt;
+		doea_probe_cname = dt_name || " (DOE Analyzer copy)";
+		Python Send( doea_probe_t );
+		Python Send( doea_probe_cname );
+		Python Submit( "\[
+t = doea_probe_t
+i = t.find('"')
+j = i + 1
+while j < len(t) and t[j] != '"':
+    j += 3 if t[j] == '\\' else 1
+doea_probe_copy = 'New Table( "' + doea_probe_cname + '", Invisible' + t[j + 1:]
+]\" );
+		copy_txt = Python Get( doea_probe_copy );
+		dt2 = Eval( Parse( copy_txt ) );
+		doea_probe:add( "Hidden copy", "OK",
+			"rows " || Char( N Rows( dt2 ) ) || " | name " || (dt2 << Get Name) ),
+		doea_probe:add( "Hidden copy", "FAILED: " || Char( exception_msg ), Left( copy_txt, 300 ) )
+	);
+	If( !Is Empty( dt2 ),
+		Try(
+			sn2 = dt2 << Get Table Script Names;
+			doea_probe:add( "Table scripts on the copy", "OK", Char( sn2 ) ),
+			doea_probe:add( "Table scripts on the copy", "FAILED: " || Char( exception_msg ), "" )
+		)
+	);
+);
+
+//_____ 4. fit the Model script on the copy (with Run added) _______________//
+
+fm = Empty();
+rpt = Empty();
+If( !Is Empty( dt2 ) & model_txt != "",
+	Try(
+		doea_probe_m = model_txt;
+		Python Send( doea_probe_m );
+		Python Submit( "\[
+def doea_probe_top_args(s):
+    i = s.find('(')
+    depth, cur, out, q, k = 0, '', [], False, i + 1
+    while 0 <= i and k < len(s):
+        ch = s[k]
+        if q:
+            if ch == '\\':
+                cur += s[k:k + 3]
+                k += 3
+                continue
+            cur += ch
+            if ch == '"':
+                q = False
+        elif ch == '"':
+            q = True
+            cur += ch
+        elif ch in '([{':
+            depth += 1
+            cur += ch
+        elif ch in ')}' or ch == chr(93):
+            if depth == 0:
+                out.append(cur.strip())
+                break
+            depth -= 1
+            cur += ch
+        elif ch == ',' and depth == 0:
+            out.append(cur.strip())
+            cur = ''
+        else:
+            cur += ch
+        k += 1
+    return out
+doea_probe_a = doea_probe_top_args(doea_probe_m)
+doea_probe_has_run = any(a == 'Run' or a.startswith('Run(') or a.startswith('Run (') or a.startswith('Run Model') for a in doea_probe_a)
+doea_probe_mm = doea_probe_m.rstrip()
+doea_probe_fit = doea_probe_mm if doea_probe_has_run else doea_probe_mm[:doea_probe_mm.rfind(')')] + ', Run )'
+doea_probe_args = ' | '.join(doea_probe_a)
+]\" );
+		fit_txt = Python Get( doea_probe_fit );
+		doea_probe:add( "Model script arguments", "OK", Python Get( doea_probe_args ) );
+		fm = Eval( Parse( "dt2 << " || fit_txt ) );
+		doea_probe:add( "Fit Model with Run on the copy", If( Is Empty( fm ), "FAILED: no object returned", "OK" ),
+			"script: " || fit_txt || "\!Nreturned a list: " || Char( Is List( fm ) ) ),
+		doea_probe:add( "Fit Model with Run on the copy", "FAILED: " || Char( exception_msg ), "" )
+	);
+);
+fm1 = Empty();
+If( !Is Empty( fm ),
+	If( Is List( fm ), fm1 = fm[1], fm1 = fm );
+	Try(
+		gs = fm1 << Get Script;
+		doea_probe:add( "Get Script (fit)", "OK", Char( Name Expr( gs ) ) ),
+		doea_probe:add( "Get Script (fit)", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		rpt = fm1 << Report;
+		doea_probe:add( "Report reference", "OK", "" ),
+		doea_probe:add( "Report reference", "FAILED: " || Char( exception_msg ), "" )
+	);
+);
+
+//_____ 5. read the report ___________________________________________________//
+
+If( !Is Empty( rpt ),
+	Try(
+		xml = rpt << Get XML;
+		Save Text File( doea_probe:dir || "probe_report.xml", xml );
+		doea_probe:add( "Get XML", "OK", "length " || Char( Length( xml ) ) || " | saved as probe_report.xml" ),
+		doea_probe:add( "Get XML", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		rpt << Save HTML( doea_probe:dir || "probe_report.html" );
+		doea_probe:add( "Save HTML", "OK", "saved as probe_report.html" ),
+		doea_probe:add( "Save HTML", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		obs = rpt << XPath( "//OutlineBox" );
+		titles = {};
+		For( i = 1, i <= N Items( obs ), i++, Insert Into( titles, Char( obs[i] << Get Title ) ) );
+		doea_probe:add( "XPath //OutlineBox", "OK", Char( N Items( obs ) ) || " outline boxes: " || Concat Items( titles, " | " ) ),
+		doea_probe:add( "XPath //OutlineBox", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		obk = rpt << XPath( "//OutlineBox[@helpKey]" );
+		doea_probe:add( "XPath with @helpKey", "OK", Char( N Items( obk ) ) || " outline boxes have a help key" ),
+		doea_probe:add( "XPath with @helpKey", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		ncb = rpt << XPath( "//NumberColBox" );
+		hs = {};
+		For( i = 1, i <= Min( N Items( ncb ), 80 ), i++,
+			h = "?";
+			Try( h = Char( ncb[i] << Get Heading ) );
+			Insert Into( hs, h );
+		);
+		doea_probe:add( "NumberColBox headings", "OK", Char( N Items( ncb ) ) || " columns: " || Concat Items( hs, " | " ) ),
+		doea_probe:add( "NumberColBox headings", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		tbs = rpt << XPath( "//TableBox" );
+		s = "";
+		For( i = 1, i <= Min( N Items( tbs ), 40 ), i++,
+			g = "";
+			m = "";
+			Try( g = As JSON Expr( tbs[i] << Get ), g = "Get FAILED: " || Char( exception_msg ) );
+			Try( m = As JSON Expr( As List( tbs[i] << Get As Matrix ) ), m = "Get As Matrix FAILED: " || Char( exception_msg ) );
+			s = s || "-- TableBox " || Char( i ) || "\!NGet: " || g || "\!NGet As Matrix: " || m || "\!N";
+		);
+		Save Text File( doea_probe:dir || "probe_tables.txt", s );
+		doea_probe:add( "TableBox reads", "OK", Char( N Items( tbs ) ) || " table boxes | details in probe_tables.txt" ),
+		doea_probe:add( "TableBox reads", "FAILED: " || Char( exception_msg ), "" )
+	);
+
+	//_____ 6. a panel on the report window (as LLM Report Chat does) _____//
+	Try(
+		wt = rpt << Get Window Title;
+		rw = Window( wt );
+		rw[1] << Sib Prepend( Outline Box( "DOE Analyzer probe (top)", Text Box( "Panel added without a direction." ) ) );
+		doea_probe:add( "Panel without direction", "OK", "window: " || wt ),
+		doea_probe:add( "Panel without direction", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		rw[1] << Sib Prepend( Outline Box( "DOE Analyzer probe (side)", Text Box( "Panel added with Horizontal, as in LLM Report Chat." ) ), "Horizontal" );
+		doea_probe:add( "Panel with Horizontal", "OK", "" ),
+		doea_probe:add( "Panel with Horizontal", "FAILED: " || Char( exception_msg ), "" )
+	);
+);
+
+Try(
+	wl = Get Window List( Type( "Reports" ) );
+	doea_probe:add( "Get Window List( Type( Reports ) )", "OK", Char( N Items( wl ) ) || " report windows" ),
+	doea_probe:add( "Get Window List( Type( Reports ) )", "FAILED: " || Char( exception_msg ), "" )
+);
+
+//_____ 7. row changes on a second hidden copy ______________________________//
+
+If( copy_txt != "",
+	dt3 = Empty();
+	Try( dt3 = Eval( Parse( copy_txt ) ) );
+	If( !Is Empty( dt3 ),
+		Try(
+			n0 = N Rows( dt3 );
+			dt3 << Delete Rows( 1 );
+			doea_probe:add( "Delete Rows( 1 )", If( N Rows( dt3 ) == n0 - 1, "OK", "FAILED: rows now " || Char( N Rows( dt3 ) ) ), "" ),
+			doea_probe:add( "Delete Rows( 1 )", "FAILED: " || Char( exception_msg ), "" )
+		);
+		Try(
+			dt3 << Select Rows( [2] ) << Exclude( 1 );
+			e3 = dt3 << Get Excluded Rows;
+			doea_probe:add( "Select Rows( [2] ) << Exclude( 1 )", "OK", "excluded now: " || As JSON Expr( As List( e3 ) ) ),
+			doea_probe:add( "Select Rows( [2] ) << Exclude( 1 )", "FAILED: " || Char( exception_msg ), "" )
+		);
+		Try( Close( dt3, No Save ) );
+	);
+);
+
+//_____ done ________________________________________________________________//
+
+Save Text File( doea_probe:dir || "probe_results.txt", doea_probe:txt );
+New Window( "DOE Analyzer probe - done",
+	Border Box( Left( 20 ), Right( 20 ), Top( 12 ), Bottom( 12 ),
+		V List Box(
+			Text Box( "Done: " || Char( doea_probe:n_ok ) || " steps OK, " || Char( doea_probe:n_fail ) || " failed.", <<Set Font Style( "Bold" ) ),
+			Spacer Box( Size( 0, 8 ) ),
+			Text Box( "Please zip this folder and send it:", <<Set Wrap( 500 ) ),
+			Text Edit Box( doea_probe:dir, <<Set Width( 500 ) ),
+			Spacer Box( Size( 0, 8 ) ),
+			Text Box( "Also send a screenshot of the Fit Least Squares report window: it should show two small 'DOE Analyzer probe' panels.\!N\!nThe hidden copy of the table closes when you close JMP.", <<Set Wrap( 500 ) )
+		)
+	)
+);

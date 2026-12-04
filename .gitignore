@@ -1,0 +1,26 @@
+# build output (download it from the GitHub Actions run or a release)
+dist/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# never commit model tables or sessions: they can contain API keys / project data
+model_list.jmp
+*.jmp
+sessions/
+*.env
+.env
+
+# written by JMP's Python package checker after the first successful check
+check.txt
+
+# output of tools/probe_jmp.jsl (may contain measured data)
+probe_output/

@@ -1,0 +1,373 @@
+//////////////////////////////////////////////////////////////////////////
+//	DOE Analyzer - config.jsl
+//	Paths, Python bridge, model table (provider / model / API key)
+//
+//	Pattern taken from LLM Report Chat:
+//	- a JMP data table lists the configured models (one row per model)
+//	- "Configure models" opens that table for editing; closing reloads it
+//	Difference: the table lives in a per-user folder outside the add-in
+//	(Windows %APPDATA%/DOE Analyzer, macOS ~/Library/Application Support/
+//	DOE Analyzer), so add-in updates never overwrite keys. A key can also
+//	be written as  env:VARIABLE_NAME  to read it from an environment variable.
+//////////////////////////////////////////////////////////////////////////
+
+Names Default To Here( 1 );
+
+//_____ Alerts (no Stop(), unlike Report Chat's warning_fxn) ______________//
+
+doea_NS:warn = Function( {msg},
+	{Default Local},
+	New Window( "DOE Analyzer",
+		<<Modal,
+		Panel Box( "Note",
+			Text Box( msg, <<Set Wrap( 460 ) )
+		),
+		H List Box( Button Box( "OK" ) )
+	);
+	1;
+);
+
+doea_NS:confirm = Function( {title, msg},
+	{Default Local},
+	w = New Window( title,
+		<<Modal,
+		<<Return Result,
+		Panel Box( title, Text Box( msg, <<Set Wrap( 460 ) ) ),
+		H List Box( Button Box( "OK" ), Button Box( "Cancel" ) )
+	);
+	w["Button"] == 1;
+);
+
+//_____ Python bridge ______________________________________________________//
+
+// Run one Python expression and return its value (via Python Get).
+// Python exceptions are caught in Python and returned as {"__error__": traceback}.
+// Quiet: JMP writes every Python Submit into the log, and the add-in calls Python
+// several times per second while it waits for the model (doea_NS:run_async), which
+// flooded the log. Echo( 0 ) stops that in JMP 19; JMP 18.0 ignores Echo, so the
+// call also runs inside Log Capture(). Real errors still reach the log (below).
+doea_NS:py = Function( {code},
+	{Default Local},
+	doea_code = "try:\!n    doea_out = " || code ||
+		"\!nexcept Exception as _doea_e:\!n    import traceback\!n    doea_out = {'__error__': traceback.format_exc()}\!n";
+	Log Capture( Python Submit( doea_code, Echo( 0 ) ) );
+	out = Python Get( doea_out );
+	If( Is Associative Array( out ),
+		If( Contains( out, "__error__" ),
+			Write( "\!NDOE Analyzer - Python error in: " || code || "\!N" || out["__error__"] || "\!N" );
+			doea_NS:warn( "Internal error in the Python layer (details in the JMP log):\!N\!N" || Right( out["__error__"], 700 ) );
+		)
+	);
+	out;
+);
+
+doea_NS:py_failed = Function( {out},
+	Is Associative Array( out ) & Contains( out, "__error__" )
+);
+
+doea_NS:init_python = Function( {},
+	{Default Local},
+	ok = 1;
+	Try(
+		doea_pydir = doea_NS:addin_dir_py || "py";
+		Python Send( doea_pydir );
+		Python Submit( "\[
+import sys, importlib, json
+if doea_pydir not in sys.path:
+    sys.path.insert(0, doea_pydir)
+# dependency order: doea_util first (the others import names from it)
+for _doea_m in ['doea_util', 'doea_core', 'doea_llm']:
+    globals()[_doea_m] = importlib.reload(importlib.import_module(_doea_m))
+doea_out = 'ok'
+]\" );
+		r = Python Get( doea_out );
+		doea_NS:log( "Python answered: " || Char( r ) );
+		If( !Is String( r ), ok = 0, If( r != "ok", ok = 0 ) );
+	,
+		doea_NS:log( "Python start failed: " || Char( exception_msg ) );
+		ok = 0
+	);
+	If( !ok,
+		doea_NS:warn( "DOE Analyzer needs JMP's built-in Python (JMP 19). Python could not be started or the add-in's Python files could not be loaded. Check the JMP log for details." )
+	);
+	ok;
+);
+
+//_____ Paths ______________________________________________________________//
+
+doea_NS:to_py_path = Function( {p},
+	// JMP returns /C:/... on Windows; Python wants C:/...
+	If( Host Is( "Windows" ) & Left( p, 1 ) == "/", Substr( p, 2 ), p )
+);
+
+doea_NS:set_paths = Function( {},
+	{Default Local},
+	// doea_NS:base is set by the entry script (installed add-in folder, or the
+	// folder the standalone script wrote its files to)
+	addin_path = doea_NS:base;
+	If( Right( addin_path, 1 ) != "/", addin_path = addin_path || "/" );
+	doea_NS:addin_dir = addin_path;
+	doea_NS:addin_dir_py = doea_NS:to_py_path( addin_path );
+	doea_NS:connector_dir_py = doea_NS:addin_dir_py || "connectors";
+	doea_NS:log( "add-in folder: " || doea_NS:addin_dir || "  (Python: " || doea_NS:addin_dir_py || ")" );
+
+	tmp = Convert File Path( "$TEMP" );
+	If( Right( tmp, 1 ) != "/", tmp = tmp || "/" );
+	doea_NS:tmp_dir = doea_NS:to_py_path( tmp );	// same form Report Chat uses for Save Text File + Navigate
+	doea_NS:log( "temp folder: " || doea_NS:tmp_dir );
+);
+
+doea_NS:set_config_dir = Function( {},
+	{Default Local},
+	p = doea_NS:py( "doea_core.config_dir()" );
+	If( !Is String( p ),
+		p = Convert File Path( "$DOCUMENTS" ) || "DOE Analyzer/";
+		Create Directory( p );
+	);
+	doea_NS:config_dir_py = p;
+	doea_NS:config_dir = Convert File Path( p );
+	If( Right( doea_NS:config_dir, 1 ) != "/", doea_NS:config_dir = doea_NS:config_dir || "/" );
+	doea_NS:models_path = doea_NS:config_dir || "model_list.jmp";
+	doea_NS:sessions_dir = doea_NS:config_dir || "sessions/";
+	doea_NS:log( "settings folder: " || doea_NS:config_dir );
+	// chat page folder: plain ASCII, no spaces (umlauts in the user name can break the browser box)
+	doea_jtmp = doea_NS:tmp_dir;
+	Python Send( doea_jtmp );
+	t = doea_NS:py( "doea_core.safe_temp_dir(doea_jtmp)" );
+	If( Is String( t ),
+		If( t != doea_NS:tmp_dir, doea_NS:log( "chat folder: " || t || " (JMP temp folder has special characters)" ) );
+		doea_NS:tmp_dir = t;
+	);
+	// use the computer's certificate store if the package 'truststore' is installed
+	c = doea_NS:py( "doea_llm.use_system_certificates()" );
+	If( !doea_NS:py_failed( c ), doea_NS:log( "system certificates: " || If( c["active"] == 1, "active", "not used (package truststore not installed)" ) ) );
+);
+
+//_____ Model table ________________________________________________________//
+
+// Columns follow LLM Report Chat's model_list.jmp, plus base_url for local servers
+doea_NS:model_columns = {"model_name", "provider", "model", "api_key", "python_file", "python_pkg", "pkg_version", "base_url", "note"};
+
+// Default list for a new user (an existing model_list.jmp is never changed).
+// Short names; an empty model column means "the newest suitable model of this
+// provider" (chosen at connect, see doea_llm.pick_model). Azure needs the
+// deployment name; base_url values with <...> are examples to replace.
+doea_NS:create_model_table = Function( {path},
+	{Default Local},
+	dt = New Table( "DOE Analyzer models",
+		Invisible,
+		Add Rows( 7 ),
+		New Column( "model_name", Character, "Nominal",
+			Set Values( {"JMP-provided model", "Claude", "ChatGPT", "Gemini", "Azure OpenAI", "Company gateway", "Local model"} )
+		),
+		New Column( "provider", Character, "Nominal",
+			Set Values( {"CustomGPT", "Anthropic", "OpenAI", "Gemini", "Azure OpenAI", "OpenAI-compatible", "Local"} )
+		),
+		New Column( "model", Character, "Nominal",
+			Set Values( {"JMP CustomGPT LLM", "", "", "", "", "", ""} )
+		),
+		New Column( "api_key", Character, "Nominal",
+			Set Values( {"not_needed", "env:ANTHROPIC_API_KEY", "env:OPENAI_API_KEY", "env:GEMINI_API_KEY", "env:AZURE_OPENAI_API_KEY", "env:GATEWAY_API_KEY", "not_needed"} )
+		),
+		New Column( "python_file", Character, "Nominal",
+			Set Values( {"none", "doea_anthropic", "doea_openai", "doea_gemini", "doea_openai", "doea_local", "doea_local"} )
+		),
+		New Column( "python_pkg", Character, "Nominal",
+			Set Values( {"", "anthropic", "openai", "google-genai", "openai", "", ""} )
+		),
+		New Column( "pkg_version", Character, "Nominal",
+			Set Values( {"", "0.110.0", "2.42.0", "2.9.0", "2.42.0", "", ""} )
+		),
+		New Column( "base_url", Character, "Nominal",
+			Set Values( {"", "", "", "", "https://<resource>.openai.azure.com/openai/v1/", "https://<your-gateway>/v1", "http://localhost:11434/v1"} )
+		),
+		New Column( "note", Character, "Nominal",
+			Set Values( {
+				"JMP-provided model (no key). Prompt limit 8000 characters; a compact prompt is used.",
+				"Anthropic key in api_key (or keep env:ANTHROPIC_API_KEY). Model empty = newest Claude Sonnet. Claude in Azure (Foundry): base_url https://<resource>.services.ai.azure.com/anthropic and model = your deployment name.",
+				"OpenAI key in api_key (or keep env:OPENAI_API_KEY). Model empty = newest GPT model.",
+				"Google AI Studio key in api_key (or keep env:GEMINI_API_KEY). Model empty = newest Gemini Pro.",
+				"Azure OpenAI: replace <resource> in base_url with your resource name, put the key in api_key and your deployment name in model.",
+				"Any OpenAI-compatible endpoint (LiteLLM, vLLM, company AI gateway): enter base_url and key; model empty = first model the endpoint lists.",
+				"Ollama (or LM Studio: base_url http://localhost:1234/v1). Model empty = first model installed."
+			} )
+		)
+	);
+	dt << Save( path );
+	Close( dt, No Save );
+);
+
+doea_NS:read_models = Function( {dt},
+	{Default Local},
+	doea_NS:models = Associative Array();
+	names = Column( dt, "model_name" ) << Get Values;
+	For( i = 1, i <= N Items( names ), i++,
+		If( Trim( names[i] ) != "",
+			m = Associative Array();
+			For Each( {col}, doea_NS:model_columns,
+				v = "";
+				Try( v = Column( dt, col )[i] );
+				If( Is Number( v ), v = If( Is Missing( v ), "", Char( v ) ) );
+				m[col] = Trim( v );
+			);
+			// a table copied from DOE Interviewer names its connectors doei_*;
+			// the Analyzer ships the same connectors as doea_*
+			If( Starts With( Lowercase( m["python_file"] ), "doei_" ),
+				m["python_file"] = "doea_" || Substr( m["python_file"], 6 )
+			);
+			doea_NS:models[Trim( names[i] )] = m;
+		)
+	);
+	// keep table order (associative arrays sort keys)
+	doea_NS:model_list = {};
+	For( i = 1, i <= N Items( names ), i++,
+		If( Trim( names[i] ) != "", Insert Into( doea_NS:model_list, Trim( names[i] ) ) )
+	);
+	doea_NS:model_list;
+);
+
+doea_NS:load_models = Function( {},
+	{Default Local},
+	// first start: offer DOE Interviewer's model table (keys configured once)
+	If( !File Exists( doea_NS:models_path ),
+		doea_src = doea_NS:py( "doea_core.interviewer_models()" );
+		If( Is String( doea_src ),
+			If( doea_src != "",
+				If( doea_NS:confirm( "Model settings",
+						"DOE Interviewer's model table was found:\!N" || doea_src ||
+						"\!N\!NClick OK to copy it, so the models and API keys you set up there work here too. " ||
+						"Click Cancel to start with the default list. Both tables stay separate afterwards."
+					),
+					doea_dir = doea_NS:config_dir_py;
+					Python Send( doea_dir );
+					c = doea_NS:py( "doea_core.copy_interviewer_models(doea_dir)" );
+					doea_NS:log( If( c == 1, "copied DOE Interviewer's model table", "could not copy DOE Interviewer's model table" ) );
+				)
+			)
+		);
+	);
+	If( !File Exists( doea_NS:models_path ),
+		doea_NS:create_model_table( doea_NS:models_path )
+	);
+	dt = Open( doea_NS:models_path, Invisible );
+	doea_NS:read_models( dt );
+	Close( dt, No Save );
+	doea_NS:log( "models: " || Concat Items( doea_NS:model_list, ", " ) );
+	doea_NS:model_list;
+);
+
+doea_NS:dt_models = Empty();	// the model table while "Configure models..." has it open
+
+doea_NS:configure_models = Function( {},
+	{Default Local},
+	// not while a request runs: the wait loop is a running script, and JMP
+	// handles closing a table opened during it badly (save prompts, no close)
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	If( doea_NS:waiting,	// e.g. the connection test, which does not set busy
+		Try( Caption( "Please wait until the model has answered (or press 'Cancel waiting')." ); Wait( 2 ); Caption( Remove ) );
+		Return( 0 );
+	);
+	// already open: bring it to the front instead of opening a second copy
+	If( !Is Empty( doea_NS:dt_models ),
+		ok = 0;
+		Try( doea_NS:dt_models << Bring Window To Front; ok = 1 );
+		If( ok, Return( 1 ) );
+	);
+	doea_NS:dt_models = Open( doea_NS:models_path );
+	// The On Close result decides whether JMP closes the table: 0 cancels the
+	// close. Always end with 1 (the refresh helpers return 0).
+	doea_NS:dt_models << On Close(
+		Try(
+			doea_NS:read_models( doea_NS:dt_models );
+			doea_NS:refresh_model_combo();
+		);
+		doea_NS:dt_models = Empty();
+		1;
+	);
+	New Window( "Configure models",
+		Text Box(
+			"Edit the rows of the model table, then SAVE the table (Ctrl+S / Cmd+S) and close it.\!N\!N" ||
+			"api_key: paste the key, or write env:NAME to read it from an environment variable.\!N" ||
+			"model: leave empty to use the newest suitable model (Azure: enter the deployment name).\!N" ||
+			"base_url: only for Azure, a company gateway or a local server; replace the <...> parts.\!N" ||
+			"python_file: doea_openai, doea_anthropic, doea_gemini or doea_local (OpenAI-compatible server).\!N" ||
+			"python_pkg / pkg_version: installed on first use if missing.\!N" ||
+			"provider CustomGPT = the JMP-provided model.\!N\!N" ||
+			"The table is stored at:\!N" || doea_NS:models_path,
+			<<Set Wrap( 520 )
+		),
+		Button Box( "OK", Current Window() << Close Window )
+	);
+);
+
+//_____ Python packages for a connector ____________________________________//
+
+doea_NS:ensure_package = Function( {pkg, ver},
+	{Default Local},
+	If( pkg == "" | pkg == "." | Lowercase( pkg ) == "none", Return( 1 ) );
+	doea_pkg = pkg;
+	doea_pin = ver;
+	Python Send( doea_pkg );
+	Python Send( doea_pin );
+	st = doea_NS:py( "doea_core.package_status(doea_pkg, doea_pin)" );
+	If( doea_NS:py_failed( st ), Return( 0 ) );
+	If( st["ok"] == 1, Return( 1 ) );
+	spec = st["install_spec"];
+	If( st["installed"] == 1,
+		// installed, but older than the connector needs (often from another add-in)
+		msg = "The Python package " || pkg || " " || st["version"] || " is installed, but this model needs version " ||
+			st["minimum"] || " or later.\!N\!NClick OK to update it (" || spec || ").\!N\!N" ||
+			"Note: all JMP add-ins share JMP's Python. If another add-in needs exactly this old version, " ||
+			"ask its owner or your IT first.",
+		msg = "This model needs the Python package " || spec ||
+			".\!N\!NClick OK to install it into JMP's Python (needs internet access to pypi.org)."
+	);
+	If( !doea_NS:confirm( "Python package required", msg ), Return( 0 ) );
+	busy = New Window( "Installing", Show Menu( 0 ), Show Toolbars( 0 ),
+		Text Box( "Installing " || spec || " ..." )
+	);
+	Wait( 0.1 );
+	doea_spec = spec;
+	Python Send( doea_spec );
+	Try( Python Submit( "from jmputils import jpip\!njpip('install', doea_spec)\!n" ) );
+	Try( busy << Close Window );
+	st = doea_NS:py( "doea_core.package_status(doea_pkg, doea_pin)" );
+	If( doea_NS:py_failed( st ), Return( 0 ) );
+	If( st["ok"] != 1,
+		doea_NS:show_text( "Python package not installed", doea_NS:py( "doea_core.install_help(doea_spec)" ) );
+		Return( 0 );
+	);
+	1;
+);
+
+// a longer text the user may want to copy (e.g. install instructions for IT)
+doea_NS:show_text = Function( {title, txt},
+	{Default Local},
+	If( !Is String( txt ), txt = "" );
+	New Window( title,
+		<<Modal,
+		Text Box( title, <<Set Font Style( "Bold" ) ),
+		Spacer Box( Size( 0, 6 ) ),
+		Text Edit Box( txt, <<Set Width( 560 ), <<Set N Lines( 14 ) ),
+		H List Box( Button Box( "OK" ) )
+	);
+	1;
+);
+
+// Company networks that inspect HTTPS: Python then rejects the certificates.
+// The package 'truststore' makes Python use the computer's certificate store.
+doea_NS:offer_system_certificates = Function( {},
+	{Default Local},
+	If( !doea_NS:confirm( "Network certificate problem",
+			"The connection failed because Python does not trust the certificate of your company network " ||
+			"(HTTPS inspection). JMP and your browser use the computer's certificate store; Python can do the same " ||
+			"with the small package 'truststore'.\!N\!NClick OK to install it and try again."
+		),
+		Return( 0 )
+	);
+	If( !doea_NS:ensure_package( "truststore", "" ), Return( 0 ) );
+	r = doea_NS:py( "doea_llm.use_system_certificates()" );
+	If( doea_NS:py_failed( r ), Return( 0 ) );
+	doea_NS:log( "system certificates: " || If( r["active"] == 1, "active", "not active (" || r["error"] || ")" ) );
+	r["active"] == 1;
+);
