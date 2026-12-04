@@ -1,0 +1,48 @@
+// SYNTHETIC fixture written by the test author in the form of JMP's table script.
+// NOT recorded in JMP. Replace with the owner's recording (design review R1) when it arrives.
+New Table( "Mixture (synthetic)",
+	Add Rows( 8 ),
+	New Script( "Model",
+		Fit Model(
+			Y( :Hardness ),
+			Effects( :Resin & Mixture, :Hardener & Mixture, :Filler & Mixture, :Resin * :Hardener, :Resin * :Filler, :Hardener * :Filler ),
+			No Intercept( 1 ),
+			Personality( "Standard Least Squares" ),
+			Emphasis( "Effect Screening" )
+		)
+	),
+	New Script( "DOE Dialog",
+		DOE( Mixture Design, {Make Design} )
+	),
+	New Column( "Resin",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Design Role", Design Role( Mixture ) ),
+		Set Property( "Coding", {0, 1} ),
+		Set Values( [1, 0, 0, 0.5, 0.5, 0, 0.3333, 0.3333] )
+	),
+	New Column( "Hardener",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Design Role", Design Role( Mixture ) ),
+		Set Property( "Coding", {0, 1} ),
+		Set Values( [0, 1, 0, 0.5, 0, 0.5, 0.3333, 0.3333] )
+	),
+	New Column( "Filler",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Design Role", Design Role( Mixture ) ),
+		Set Property( "Coding", {0, 1} ),
+		Set Values( [0, 0, 1, 0, 0.5, 0.5, 0.3333, 0.3333] )
+	),
+	New Column( "Hardness",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Response Limits", {Goal( Maximize ), Lower( 30 ), Upper( 70 ), Importance( 1 )} ),
+		Set Values( [59.45, 39.63, 29.08, 56.51, 45.53, 34.81, 46.02, 45.96] )
+	)
+)

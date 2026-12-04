@@ -1,0 +1,93 @@
+// DOE dialog scripts recorded in JMP 19 (red triangle > Save Script), Dec 2026.
+// Reference for the classical-platform launch scripts: every command the
+// add-in writes for a platform must appear in that platform's recording here
+// (tests/test_core.py checks this).
+
+DOE(
+	Screening Design,
+	{Add Response( Maximize, "Y", ., ., . ), Add Factor,
+	Add Factor( Continuous, -1, 1, "X1", 0 ),
+	Add Factor( Continuous, -1, 1, "X2", 0 ),
+	Add Factor( Continuous, -1, 1, "X3", 0 ),
+	Add Factor( Continuous, -1, 1, "X4", 0 ),
+	Add Factor( Continuous, -1, 1, "X5", 0 ), Set Random Seed( 1926720867 ),
+	Center Points( 2 ), Make Design( 7 ), Simulate Responses( 0 ),
+	Save X Matrix( 0 )}
+);
+
+DOE(
+	Response Surface Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Change Factor Settings( 1, -1, 1, "X1" ),
+	Change Factor Settings( 2, -1, 1, "X2" ),
+	Add Factor( Continuous, -1, 1, "X3", 0 ), Set Random Seed( 245093047 ),
+	Make Design( 1 ), Center Points( 3 ), Simulate Responses( 0 ),
+	Save X Matrix( 0 ), Set Run Order( Randomize ), Make Table}
+);
+
+
+DOE(
+	Response Surface Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Change Factor Settings( 1, -1, 1, "X1" ),
+	Change Factor Settings( 2, -1, 1, "X2" ),
+	Add Factor( Continuous, -1, 1, "X3", 0 ), Set Random Seed( 1772093473 ),
+	Make Design( 2 ), Set Axial Choice( 3 ), Center Points( 2 ),
+	Simulate Responses( 0 ), Save X Matrix( 0 ), Set Run Order( Randomize ),
+	Make Table}
+);
+
+
+
+DOE(
+	Response Surface Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Change Factor Settings( 1, -1, 1, "X1" ),
+	Change Factor Settings( 2, -1, 1, "X2" ),
+	Add Factor( Continuous, -1, 1, "X3", 0 ), Set Random Seed( 1059585737 ),
+	Make Design( 3 ), Set Axial Choice( 1 ), Center Points( 6 ),
+	Simulate Responses( 0 ), Save X Matrix( 0 )}
+);
+
+DOE(
+	Response Surface Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Change Factor Settings( 1, -1, 1, "X1" ),
+	Change Factor Settings( 2, -1, 1, "X2" ),
+	Add Factor( Continuous, -1, 1, "X3", 0 ), Set Random Seed( 823223155 ),
+	Make Design( 4 ), Set Axial Choice( 2 ), Center Points( 6 ),
+	Simulate Responses( 0 ), Save X Matrix( 0 )}
+);
+
+DOE(
+	Response Surface Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Change Factor Settings( 1, -1, 1, "X1" ),
+	Change Factor Settings( 2, -1, 1, "X2" ),
+	Add Factor( Continuous, -1, 1, "X3", 0 ), Set Random Seed( 245093047 ),
+	Make Design( 5 ), Set Axial Choice( 2 ), Center Points( 9 ),
+	Simulate Responses( 0 ), Save X Matrix( 0 )}
+);
+
+DOE(
+	Full Factorial Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Add Factor( Continuous, {1, 2, 3}, "X1", 0 ),
+	Add Factor( Continuous, {1, 2, 3}, "X2", 0 ),
+	Add Factor( Categorical, {"L1", "L2", "L3"}, "X3", 0 ),
+	Set Random Seed( 1293503942 ), Make Design, Center Points( 2 ),
+	Simulate Responses( 0 ), Set Run Order( Randomize ), Make Table}
+);
+
+DOE(
+	Mixture Design,
+	{Add Response( Maximize, "Y", ., ., . ),
+	Change Factor Settings( 1, 0, 0.5, "X1" ),
+	Change Factor Settings( 2, 0, 1, "X2" ),
+	Change Factor Settings( 3, 0, 0.7, "X3" ), Set Random Seed( 55555855 ),
+	Mixture Design Type( Extreme Vertices, 2 ), Simulate Responses( 0 ),
+	Set Run Order( Randomize ), Make Table}
+);
+
+
+
