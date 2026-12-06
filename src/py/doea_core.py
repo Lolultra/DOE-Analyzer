@@ -166,12 +166,13 @@ def hidden_copy_script(state_json, table_script):
 
 
 def needs_consent(state_json):
-    """1 when the next stage would send results computed from measured data
-    and the user has not agreed yet for this table."""
+    """1 when the user has not been asked yet for this table what the model may
+    see. Asked once per table (before the data check); the choice can be
+    changed any time with "What the model may see..."."""
     st = _load_state(state_json)
     c = st["consent"]
-    return 1 if (STAGES.index(st["stage"]) >= STAGES.index("context") and
-                 not (c.get("results") and c.get("table") == st.get("table"))) else 0
+    return 1 if (st.get("table") and STAGES.index(st["stage"]) >= STAGES.index("context") and
+                 c.get("table") != st.get("table")) else 0
 
 
 def set_consent(state_json, results, flagged_runs, data_table, model_name, when):
@@ -479,8 +480,14 @@ def build_repair_request(messages_json, system_text, bad_reply, repair_template,
 
 
 def add_history(history_json, user_message, assistant_text, keep_turns=12):
+    """Earlier turns keep only the user's words: every request carries the
+    current [ANALYSIS] section, and old ones would repeat it (cost) and hold
+    outdated fact ids."""
     h = loads(history_json, [])
-    h.append({"role": "user", "content": user_message})
+    um = _s(user_message)
+    if "[USER]" in um:
+        um = "[USER]\n" + um.split("[USER]", 1)[1].strip()
+    h.append({"role": "user", "content": um})
     h.append({"role": "assistant", "content": assistant_text})
     return dumps(h[-2 * int(keep_turns):])
 
@@ -534,16 +541,21 @@ def validate_envelope(obj):
     return env, fatal, warn
 
 
-def _allowed_numbers(st):
+def _allowed_numbers(st, history_json="[]"):
+    """Numbers the model may write as digits: design values, alpha, and every
+    number the user wrote (context, earlier answers), plus the JMP version."""
     import doea_grounding as G
     extra = [st["settings"]["alpha"]]
+    users = [m.get("content", "").split("[USER]", 1)[-1] for m in loads(history_json, [])
+             if isinstance(m, dict) and m.get("role") == "user"]
     txt = " ".join([_s(v) for v in st["context"].values() if isinstance(v, str)] +
-                   [_s(x) for k in ("notes", "run_notes") for x in st["context"].get(k) or []])
+                   [_s(x) for k in ("notes", "run_notes") for x in st["context"].get(k) or []] +
+                   users + [_s(st["environment"].get("jmp_version"))])
     extra += [x for x in (_num(t) for t in re.findall(r"[-+]?\d*\.\d+|\d+", txt)) if x is not None]
     return G.design_numbers(st.get("design"), extra)
 
 
-def process_reply(state_json, reply_text, user_text=""):
+def process_reply(state_json, reply_text, user_text="", history_json="[]"):
     """Validate and apply one reply. Fatal problems -> ok 0 + errors (the app
     asks the model to repair its reply, up to 2 times)."""
     import doea_facts as F
@@ -562,7 +574,7 @@ def process_reply(state_json, reply_text, user_text=""):
     if unknown:
         fatal.append("unknown fact references: " + ", ".join(sorted(set(unknown))) +
                      ". Use only ids from the fits in [ANALYSIS].")
-    allowed = _allowed_numbers(st) + [x for x in (_num(t) for t in re.findall(r"[-+]?\d*\.\d+", _s(user_text)))
+    allowed = _allowed_numbers(st, history_json) + [x for x in (_num(t) for t in re.findall(r"[-+]?\d*\.\d+", _s(user_text)))
                                       if x is not None]
     stray = G.stray_numbers(env["message"], idx, allowed)
     if stray:
@@ -633,8 +645,8 @@ def view(state_json):
         "proposals": [{"id": p["id"], "title": p["title"], "detail": p["detail"], "in_jmp": p.get("in_jmp", "")}
                       for p in st.get("proposals") or []],
         "consent_text": _consent_text(st),
-        "continue_label": nxt[1] if nxt else "",
-        "can_continue": 1 if (nxt and d and stage != "load") else 0,
+        "continue_label": (nxt[1] if nxt[0] in AVAILABLE else nxt[1] + " (arrives in a later version)") if nxt else "",
+        "can_continue": 1 if (nxt and d and stage != "load" and nxt[0] in AVAILABLE) else 0,
         "ready": int(st.get("ready") or 0),
         "disclaimer": AI_DISCLAIMER,
         "data_notice": DATA_NOTICE,

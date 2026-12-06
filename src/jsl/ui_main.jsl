@@ -198,6 +198,7 @@ doea_NS:render_table = Function( {v},
 	doea_NS:table_HOLD << Append( c );
 	doea_NS:preview_BB << Enable( v["has_table"] == 1 );
 	doea_NS:summary_BB << Enable( v["has_table"] == 1 );
+	doea_NS:consent_BB << Enable( v["has_table"] == 1 );
 );
 
 // rule-based checks: confidence banner, then one line per finding
@@ -525,7 +526,10 @@ doea_NS:build_window = Function( {},
 									doea_NS:preview_BB = Button Box( "Preview what is sent", doea_NS:show_preview() ),
 									doea_NS:summary_BB = Button Box( "Summary", doea_NS:show_summary() )
 								),
-								Button Box( "Import DOE Interviewer session...", doea_NS:on_import_session() )
+								H List Box(
+									Button Box( "Import DOE Interviewer session...", doea_NS:on_import_session() ),
+									doea_NS:consent_BB = Button Box( "What the model may see...", doea_NS:on_consent() )
+								)
 							)
 						)
 					),

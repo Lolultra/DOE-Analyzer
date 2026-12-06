@@ -419,8 +419,23 @@ def read_design(info_json):
         return {"ok": 0, "error": "No factors found: this does not look like a table made by a JMP DOE "
                                   "platform (no column has a Design Role).", "design": design, "data": data}
     if not responses:
-        return {"ok": 0, "error": "No responses found: no column has Response Limits and the Model script "
-                                  "names no response.", "design": design, "data": data}
+        # a response column added by hand has no Response Limits: take numeric
+        # columns without a design role that hold values
+        skip = {_key(x) for x in ("pattern", "run", "run order", "whole plots", "subplots", "block")}
+        for name in list(design["other_columns"]):
+            cc = by_name[name]
+            vals = [v for v in data.get(name) or [] if _num(v) is not None]
+            if _key(name) in skip or _s(cc.get("data_type")).lower().startswith("char") or not vals:
+                continue
+            responses.append(_response(cc))
+            design["other_columns"].remove(name)
+        if responses:
+            notes.append("No column has Response Limits; taken as responses: %s. Set Response Limits (goal, "
+                         "limits) in JMP for the optimization step." % ", ".join(r["name"] for r in responses))
+    if not responses:
+        return {"ok": 0, "error": "No responses found: no column has Response Limits, the Model script names no "
+                                  "response, and no other numeric column holds values.", "design": design,
+                "data": data}
     return {"ok": 1, "error": "", "design": design, "data": data}
 
 

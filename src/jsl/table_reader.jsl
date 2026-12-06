@@ -33,7 +33,8 @@ doea_NS:pick_table = Function( {},
 	Try( cur = Current Data Table() << Get Name );
 	For( i = 1, i <= N Table(), i++,
 		nm = Data Table( i ) << Get Name;
-		If( nm != "DOE Analyzer models" & !Contains( nm, "(DOE Analyzer copy)" ),
+		// not the add-in's own tables (the model table opens under its file name)
+		If( nm != "DOE Analyzer models" & nm != "model_list" & !Contains( nm, "(DOE Analyzer copy)" ),
 			If( nm == cur, Insert Into( names, nm, 1 ), Insert Into( names, nm ) )
 		);
 	);
