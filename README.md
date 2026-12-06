@@ -39,13 +39,16 @@ is guessed. Instructions are at the top of the file.
 ```
 src/                      the add-in exactly as JMP loads it (zipped into the .jmpaddin)
   doe_analyzer.jsl        entry point (sections reused by the standalone build)
-  jsl/                    config, llm_client, session, ui_main
-  py/                     doea_core.py (state, view, chat), doea_util.py,
-                          doea_llm.py (provider-neutral call, copied from DOE Interviewer)
+  jsl/                    config, llm_client, session (turns, consent), table_reader, ui_main
+  py/                     doea_core.py (state, stages, consent, payload, replies, view)
+                          doea_design.py (table, planned model, scripts), doea_jsl.py (JSL reader)
+                          doea_checks.py (data and fit rules), doea_facts.py (report tables -> facts)
+                          doea_model.py (reduction), doea_grounding.py (references, claim checks)
+                          doea_util.py, doea_llm.py (provider-neutral call, copied from DOE Interviewer)
   connectors/             doea_openai, doea_anthropic, doea_gemini, doea_local
   prompts/                prompts (editable text files)
 build/build.py            builds dist/DOEAnalyzer.jmpaddin and dist/DOE_Analyzer_standalone.jsl
-tests/                    Python tests, stub SDKs, JSL static checks
+tests/                    Python tests, fixtures (recorded and synthetic), stub SDKs, JSL static checks
 tools/                    probe_jmp.jsl, sync_llm_layer.py (LLM layer from DOE Interviewer)
 .github/workflows/        test + build on every push, release on v* tags
 ```

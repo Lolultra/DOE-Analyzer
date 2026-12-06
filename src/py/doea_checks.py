@@ -14,8 +14,6 @@ findings can go to the model under the "results" consent. Errors cap the
 confidence at low, warnings at medium.
 """
 
-import math
-
 import doea_design as D
 from doea_util import _num, fmt, fmt_p
 
@@ -208,7 +206,9 @@ def data_checks(design, data, settings=None):
 # checks on one fit (JMP's results, see doea_facts)
 # ---------------------------------------------------------------------------
 
-def fit_checks(fact, design, settings=None):
+def fit_checks(fact, design, settings=None, expected_sd=None):
+    """expected_sd: the noise standard deviation expected before the experiment
+    (DOE Interviewer's noise_sd), compared with JMP's RMSE."""
     alpha = float((settings or {}).get("alpha") or 0.05)
     r = fact.get("response", "")
     out = []
@@ -237,6 +237,16 @@ def fit_checks(fact, design, settings=None):
     if rsq is not None and rsq < 0.5 and (mp is None or mp <= alpha):
         out.append(_f("warning", "low_rsq", "%s: RSquare %s: most of the variation is not explained. Predictions "
                       "will be uncertain." % (r, fmt(rsq, 3)), [], r))
+    rmse = fact.get("rmse")
+    if expected_sd and rmse is not None:
+        if rmse > 2 * expected_sd:
+            out.append(_f("warning", "noise_larger", "%s: the residual noise (RMSE %s) is more than twice what was "
+                          "expected before the experiment (%s). Was the process or the measurement less stable "
+                          "than planned?" % (r, fmt(rmse), fmt(expected_sd)), [], r))
+        elif rmse < 0.5 * expected_sd:
+            out.append(_f("info", "noise_smaller", "%s: the residual noise (RMSE %s) is below half of what was "
+                          "expected (%s); effects are easier to see than planned." % (r, fmt(rmse), fmt(expected_sd)),
+                          [], r))
     terms = fact.get("model_terms") or []
     for t, missing in D.heredity_violations(terms):
         out.append(_f("warning", "heredity", "%s: %s is in the model without %s (effect heredity)."
@@ -272,6 +282,3 @@ def confidence(checks):
 def count(checks):
     return {lv: sum(1 for c in checks if c["level"] == lv) for lv in LEVELS}
 
-
-def _nan(x):
-    return x is None or (isinstance(x, float) and math.isnan(x))

@@ -1,0 +1,150 @@
+{
+ "app": "DOE Interviewer",
+ "schema_version": "1.0",
+ "model_name": "Claude (claude-sonnet-5-5)",
+ "state": {
+  "schema_version": "1.0",
+  "phase": "industry",
+  "turn": 0,
+  "project": {
+   "industry": "Pharmaceutical API synthesis",
+   "process": "Suzuki-Miyaura coupling, step 3",
+   "objective": "Maximize yield while keeping impurity low",
+   "stage": "optimization",
+   "budget_runs": 20,
+   "run_cost_note": ""
+  },
+  "factors": [
+   {
+    "name": "Temperature",
+    "type": "Continuous",
+    "units": "C",
+    "low": 60.0,
+    "high": 90.0,
+    "levels": [],
+    "changes": "Easy",
+    "source": "user",
+    "status": "accepted",
+    "notes": "Above 95 C the boronic acid degrades"
+   },
+   {
+    "name": "Time",
+    "type": "Continuous",
+    "units": "h",
+    "low": 2.0,
+    "high": 8.0,
+    "levels": [],
+    "changes": "Easy",
+    "source": "user",
+    "status": "accepted",
+    "notes": ""
+   },
+   {
+    "name": "Catalyst",
+    "type": "Continuous",
+    "units": "mol%",
+    "low": 0.5,
+    "high": 2.0,
+    "levels": [],
+    "changes": "Easy",
+    "source": "user",
+    "status": "accepted",
+    "notes": ""
+   },
+   {
+    "name": "Supplier",
+    "type": "Categorical",
+    "units": "",
+    "low": null,
+    "high": null,
+    "levels": [
+     "A",
+     "B"
+    ],
+    "changes": "Easy",
+    "source": "user",
+    "status": "accepted",
+    "notes": ""
+   }
+  ],
+  "responses": [
+   {
+    "name": "Yield",
+    "units": "%",
+    "goal": "Maximize",
+    "lower_limit": 70.0,
+    "upper_limit": 95.0,
+    "target": null,
+    "importance": 2.0,
+    "noise_sd": 1.0,
+    "measurement": "HPLC area %",
+    "source": "user",
+    "status": "accepted"
+   },
+   {
+    "name": "Impurity",
+    "units": "%",
+    "goal": "Minimize",
+    "lower_limit": 0.0,
+    "upper_limit": 1.5,
+    "target": null,
+    "importance": 1.0,
+    "noise_sd": null,
+    "measurement": "",
+    "source": "user",
+    "status": "accepted"
+   },
+   {
+    "name": "Residual Pd",
+    "units": "ppm",
+    "goal": "Minimize",
+    "lower_limit": null,
+    "upper_limit": 10.0,
+    "target": null,
+    "importance": 1.0,
+    "noise_sd": null,
+    "measurement": "",
+    "source": "user",
+    "status": "accepted"
+   }
+  ],
+  "constraints": {
+   "max_runs": null,
+   "runs_per_day": null,
+   "blocking": {
+    "needed": false,
+    "reason": "",
+    "block_size": null
+   },
+   "disallowed_combinations": [],
+   "linear_constraints": [],
+   "expected_effects": [
+    "Curvature in Temperature",
+    "Temperature x Catalyst interaction"
+   ],
+   "randomization_restrictions": ""
+  },
+  "prior_knowledge": [
+   "Screening showed these 4 factors matter",
+   "Supplier B material is wetter"
+  ],
+  "suggestions": [],
+  "rejected": [],
+  "decisions": [],
+  "last_message": "",
+  "last_question": {
+   "text": "",
+   "answer_type": "free_text",
+   "options": []
+  },
+  "recommendation": null,
+  "next_suggestion_id": 1,
+  "environment": {
+   "jmp_product": "",
+   "jmp_version": "",
+   "model_name": ""
+  }
+ },
+ "chat": [],
+ "history": []
+}

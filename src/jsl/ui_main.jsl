@@ -166,6 +166,119 @@ doea_NS:render_stages = Function( {v},
 	doea_NS:stage_HOLD << Append( g );
 );
 
+//_____ DOE table, checks, cards ___________________________________________//
+
+doea_NS:bullets = Function( {lst},
+	{Default Local},
+	s = "";
+	For( i = 1, i <= N Items( lst ), i++,
+		s = s || "- " || lst[i] || If( i < N Items( lst ), "\!N", "" )
+	);
+	s;
+);
+
+doea_NS:conf_color = Function( {level},
+	Match( level, "high", "Green", "medium", "Orange", "low", "Red", "Black" )
+);
+
+doea_NS:render_table = Function( {v},
+	{Default Local},
+	doea_NS:clear_box( "table_content" );
+	c = V List Box();
+	If( v["has_table"] != 1,
+		c << Append( doea_NS:gray( "No DOE table loaded yet. Load a table made by a JMP DOE platform, with the results entered." ) )
+	,
+		c << Append( Text Box( v["design_summary"], <<Set Font Style( "Bold" ), <<Set Wrap( doea_NS:side_w - 30 ) ) );
+		c << Append( Spacer Box( Size( 0, 4 ) ) );
+		c << Append( Text Box( doea_NS:bullets( v["design_lines"] ), <<Set Wrap( doea_NS:side_w - 30 ) ) );
+		c << Append( Spacer Box( Size( 0, 4 ) ) );
+		c << Append( Text Box( v["consent_text"], <<Set Font Size( 8 ), <<Text Color( "Gray" ), <<Set Wrap( doea_NS:side_w - 30 ) ) );
+	);
+	doea_NS:table_content = c;
+	doea_NS:table_HOLD << Append( c );
+	doea_NS:preview_BB << Enable( v["has_table"] == 1 );
+	doea_NS:summary_BB << Enable( v["has_table"] == 1 );
+);
+
+// rule-based checks: confidence banner, then one line per finding
+doea_NS:render_checks = Function( {v},
+	{Default Local},
+	doea_NS:clear_box( "checks_content" );
+	wrap = doea_NS:side_w - 40;
+	c = V List Box();
+	If( v["has_table"] != 1,
+		c << Append( doea_NS:gray( "The checks appear when a table is loaded." ) )
+	,
+		banner = Border Box( Left( 10 ), Right( 10 ), Top( 6 ), Bottom( 6 ), Sides( 15 ),
+			V List Box(
+				Text Box( "Confidence: " || v["confidence"] || If( v["confidence"] == "low", " - solve the errors first", "" ),
+					<<Set Font Style( "Bold" ), <<Text Color( doea_NS:conf_color( v["confidence"] ) ), <<Set Wrap( wrap ) ),
+				Text Box( v["confidence_reason"], <<Set Font Size( 8 ), <<Set Wrap( wrap ) )
+			)
+		);
+		If( Contains( doea_NS:colors, v["confidence"] ), doea_NS:bg( banner, v["confidence"] ) );
+		c << Append( banner );
+		c << Append( Spacer Box( Size( 0, 4 ) ) );
+		g = Line Up Box( N Col( 2 ) );
+		For( i = 1, i <= N Items( v["check_levels"] ), i++,
+			lev = v["check_levels"][i];
+			g << Append( Text Box( Uppercase( lev ), <<Set Font Size( 8 ), <<Set Font Style( "Bold" ),
+				<<Text Color( Match( lev, "error", "Red", "warning", "Orange", "Gray" ) ) ) );
+			g << Append( Text Box( v["check_texts"][i], <<Set Wrap( wrap - 60 ) ) );
+		);
+		c << Append( g );
+	);
+	doea_NS:checks_content = c;
+	doea_NS:checks_HOLD << Append( c );
+	doea_NS:checks_OB << Set Title( "Checks (" || Char( v["n_check_errors"] ) || " errors, " || Char( v["n_check_warnings"] ) || " warnings)" );
+);
+
+doea_NS:render_cards = Function( {v},
+	{Default Local},
+	doea_NS:clear_box( "cards_content" );
+	c = V List Box();
+	doea_NS:card_boxes = Associative Array();
+	pl = v["proposals"];
+	If( N Items( pl ) == 0,
+		c << Append( doea_NS:gray( "Proposed model changes appear here after a fit. Nothing changes until you accept." ) )
+	);
+	For( i = 1, i <= N Items( pl ), i++,
+		pp = pl[i];
+		pid = pp["id"];
+		title = pp["title"];
+		detail = pp["detail"];
+		hint = pp["in_jmp"];
+		card = Eval(
+			Eval Expr(
+				Border Box( Left( 10 ), Right( 10 ), Top( 8 ), Bottom( 8 ), Sides( 15 ),
+					V List Box(
+						Text Box( Expr( title ), <<Set Font Style( "Bold" ), <<Set Wrap( Expr( doea_NS:side_w - 40 ) ) ),
+						Text Box( Expr( detail ), <<Set Wrap( Expr( doea_NS:side_w - 40 ) ) ),
+						Text Box( Expr( hint ), <<Set Font Size( 8 ), <<Text Color( "Gray" ), <<Set Wrap( Expr( doea_NS:side_w - 40 ) ) ),
+						H List Box(
+							Button Box( "Accept", doea_NS:on_proposal( Expr( pid ), "accept" ) ),
+							Button Box( "Reject", doea_NS:on_proposal( Expr( pid ), "reject" ) )
+						)
+					)
+				)
+			)
+		);
+		doea_NS:bg( card, "card" );
+		c << Append( card );
+		c << Append( Spacer Box( Size( 0, 6 ) ) );
+		doea_NS:card_boxes[pid] = card;
+	);
+	doea_NS:cards_content = c;
+	doea_NS:cards_HOLD << Append( c );
+	doea_NS:cards_OB << Set Title( "Model changes (" || Char( N Items( pl ) ) || ")" );
+);
+
+doea_NS:render_actions = Function( {v},
+	{Default Local},
+	doea_NS:continue_TB << Set Text( If( v["continue_label"] != "", "Next: " || v["continue_label"], "" ) );
+	doea_NS:continue_BB << Enable( v["can_continue"] == 1 );
+);
+
 //_____ full refresh _______________________________________________________//
 
 doea_NS:refresh = Function( {}, doea_NS:refresh_view( 1 ) );
@@ -189,15 +302,24 @@ doea_NS:refresh_view = Function( {with_cards},
 	If( !Is Associative Array( u ), Return( 0 ) );
 	v = u["view"];
 	ch = u["changed"];
+	new = u["sigs"];
 	If( ch["chat"] == 1, doea_NS:show_chat_html( u["chat_html"] ) );
 	If( ch["question"] == 1, doea_NS:render_question( v ) );
 	If( ch["stages"] == 1, doea_NS:render_stages( v ) );
+	If( ch["table"] == 1, doea_NS:render_table( v ) );
+	If( ch["checks"] == 1, doea_NS:render_checks( v ) );
+	If( with_cards,
+		If( ch["proposals"] == 1, doea_NS:render_cards( v ) )
+	,
+		// keep the cards as they are (called from a card's own button)
+		new["proposals"] = If( Contains( doea_NS:sigs, "proposals" ), doea_NS:sigs["proposals"], "" );
+	);
+	If( ch["actions"] == 1, doea_NS:render_actions( v ) );
 	If( ch["header"] == 1,
 		doea_NS:phase_TB << Set Text( "Step " || Char( v["stage_index"] ) || " of " || Char( v["n_stages"] - 1 ) || ":  " || v["stage_label"] );
 		Try( doea_NS:progress_TB << Set Text( v["progress"] ) );
-		doea_NS:table_TB << Set Text( If( v["table"] == "", "No DOE table loaded yet.", "Table: " || v["table"] ) );
 	);
-	doea_NS:sigs = u["sigs"];
+	doea_NS:sigs = new;
 	1;
 );
 
@@ -207,15 +329,14 @@ doea_NS:on_send = Function( {},
 	{Default Local},
 	If( doea_NS:busy, Return( 0 ) );
 	If( !doea_NS:connected, doea_NS:warn( "Select and connect a model first." ); Return( 0 ) );
-	doea_NS:chat_add( "system", "The guided analysis steps arrive in the next version of DOE Analyzer. This version tests the model connection and the window.", "" );
-	doea_NS:refresh_view( 0 );
-	0;
-);
-
-doea_NS:on_load_table = Function( {},
-	If( doea_NS:busy_guard(), Return( 0 ) );
-	doea_NS:warn( "Loading a DOE table arrives in the next version of DOE Analyzer." );
-	0;
+	v = doea_NS:py_view();
+	If( v["has_table"] != 1, doea_NS:warn( "Load a DOE table first (right side: Load DOE table...)." ); Return( 0 ) );
+	If( !doea_NS:started, doea_NS:start_context(); Return( 1 ) );
+	ans = doea_NS:collect_answer();
+	If( ans == "", doea_NS:warn( "Type an answer or pick an option first." ); Return( 0 ) );
+	ok = doea_NS:run_turn( ans, ans );
+	If( ok, doea_NS:answer_TEB << Set Text( "" ) );
+	ok;
 );
 
 doea_NS:on_new_analysis = Function( {},
@@ -253,7 +374,12 @@ doea_NS:on_model_select = Function( {},
 		doea_NS:status_TB << Text Color( "Orange" );
 		Return( 0 );
 	);
-	If( !doea_NS:connect( name ), doea_NS:set_model_combo( 1 ) );
+	If( doea_NS:connect( name ),
+		v = doea_NS:py_view();
+		If( v["has_table"] == 1 & !doea_NS:started, doea_NS:start_context() );
+	,
+		doea_NS:set_model_combo( 1 )
+	);
 );
 
 doea_NS:no_model = "-- select a model --";
@@ -392,14 +518,35 @@ doea_NS:build_window = Function( {},
 					doea_NS:table_OB = Outline Box( "DOE table",
 						doea_NS:section(
 							V List Box(
-								doea_NS:table_TB = Text Box( "No DOE table loaded yet.", <<Set Wrap( doea_NS:side_w - 20 ) ),
+								doea_NS:table_HOLD = V List Box(),
 								Spacer Box( Size( 0, 6 ) ),
-								doea_NS:load_BB = Button Box( "Load DOE table...", doea_NS:on_load_table() )
+								H List Box(
+									doea_NS:load_BB = Button Box( "Load DOE table...", doea_NS:on_load_table() ),
+									doea_NS:preview_BB = Button Box( "Preview what is sent", doea_NS:show_preview() ),
+									doea_NS:summary_BB = Button Box( "Summary", doea_NS:show_summary() )
+								),
+								Button Box( "Import DOE Interviewer session...", doea_NS:on_import_session() )
 							)
 						)
 					),
 					doea_NS:stage_OB = Outline Box( "Analysis path",
-						doea_NS:section( doea_NS:stage_HOLD = V List Box() )
+						doea_NS:section(
+							V List Box(
+								doea_NS:stage_HOLD = V List Box(),
+								Spacer Box( Size( 0, 6 ) ),
+								H List Box(
+									doea_NS:continue_BB = Button Box( "Continue", doea_NS:on_continue() ),
+									Spacer Box( Size( 8, 0 ) ),
+									doea_NS:continue_TB = Text Box( "", <<Text Color( "Gray" ), <<Set Wrap( doea_NS:side_w - 120 ) )
+								)
+							)
+						)
+					),
+					doea_NS:checks_OB = Outline Box( "Checks",
+						doea_NS:section( doea_NS:checks_HOLD = V List Box() )
+					),
+					doea_NS:cards_OB = Outline Box( "Model changes",
+						doea_NS:section( doea_NS:cards_HOLD = V List Box() )
 					)
 				)
 			),
@@ -408,6 +555,7 @@ doea_NS:build_window = Function( {},
 				Button Box( "New analysis", doea_NS:on_new_analysis() ),
 				Button Box( "Save session...", doea_NS:save_session() ),
 				Button Box( "Load session...", doea_NS:load_session() ),
+				Button Box( "Export for DOE Interviewer...", doea_NS:export_for_interviewer() ),
 				Button Box( "Help", doea_NS:show_help() ),
 				Button Box( "About AI use", doea_NS:show_disclaimer( 1 ) )
 			)
@@ -421,9 +569,14 @@ doea_NS:build_window = Function( {},
 	doea_NS:cancel_BB << Enable( 0 );
 	doea_NS:q_content = Empty();
 	doea_NS:stage_content = Empty();
+	doea_NS:table_content = Empty();
+	doea_NS:checks_content = Empty();
+	doea_NS:cards_content = Empty();
+	doea_NS:card_boxes = Associative Array();
+	doea_NS:continue_BB << Enable( 0 );
 	doea_NS:sigs = Associative Array();
 	doea_NS:q_choice = Empty();
-	doea_NS:chat_add( "system", "Welcome to **DOE Analyzer** " || doea_NS:version || ". Select a model above to test the connection.\!N\!NThis first version sets up the window, the model connection and the settings. Loading a DOE table and the guided analysis arrive in the next versions.", "" );
+	doea_NS:chat_add( "system", "Welcome to **DOE Analyzer** " || doea_NS:version || ".\!N\!N1. Select a model above.\!N2. Load your DOE table (right side). DOE Analyzer only reads it.\!N3. Answer a few questions about the experiment, then go step by step with **Continue**.\!N\!NThis version covers loading the table, the context and the data check. Fitting and the later steps follow once the JMP scripts are verified.", "" );
 	doea_NS:refresh();
 	doea_NS:main_WIN;
 );

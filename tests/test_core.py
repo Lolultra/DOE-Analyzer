@@ -121,3 +121,11 @@ for rel in emb:
     assert not bad, (rel, bad[:5])
 print("build file list ok")
 print("ALL OK")
+
+# 8) prompts: placeholders, ASCII, no JSL comment openers; compact prompt fits the JMP model
+for name in ("system_analyzer.txt", "system_compact.txt"):
+    t = open(os.path.join(SRC, "prompts", name), encoding="utf-8").read()
+    assert "{{LANGUAGE}}" in t and "{{USER_LEVEL}}" in t and "/*" not in t and "{F1.rsq}" in t, name
+    assert '"message"' in t and '"claims"' in t and '"ready"' in t, name
+print("prompts ok")
+print("ALL OK")

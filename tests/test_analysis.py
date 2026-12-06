@@ -93,6 +93,8 @@ info2 = dict(info)
 info2.pop("table_script")
 r2 = D.read_design(json.dumps(info2))
 assert r2["ok"] == 1 and r2["design"]["model"]["ok"] == 1 and r2["design"]["design_type"] == ""
+info3 = dict(info, excluded_rows=[[3], [7.0], [3]])          # As List( column matrix ) from JSL
+assert D.read_design(json.dumps(info3))["design"]["excluded_rows"] == [3, 7]
 
 split = FT.describe(strip_comments(FT.read("synthetic_split_plot.jsl")))
 rs = D.read_design(json.dumps(split))
@@ -332,10 +334,47 @@ for i in range(8):
     hist = core.add_history(hist, "[ANALYSIS]\n{...}\n[USER]\n" + "answer " * 40, json.dumps({"message": "m" * 300}))
 req = core.build_request(sfj, hist, "next", "S" * 2500, 1, 7800, 3)
 assert req["n_chars"] <= 7800, req["n_chars"]
+# a big table with the whole-table consent: parts are left out, the JSON is never cut
+big = json.loads(stt)
+n0 = big["design"]["n_rows"]
+for k in big["data"]:
+    big["data"][k] = big["data"][k] * 8
+big["design"]["n_rows"] = n0 * 8
+reqb = core.build_request(json.dumps(big), "[]", "Start", "S" * 1500, 1, 7800, 3)
+payload = reqb["user_message"].split("[ANALYSIS]\n", 1)[1].split("\n[USER]", 1)[0]
+pj = json.loads(payload)
+assert reqb["truncated"] == 0 and reqb["n_chars"] <= 7800 and "data_table" not in pj, reqb["n_chars"]
+assert any("prompt size limit" in x for x in pj["not_sent"])
+assert "data_table" in core.build_payload(json.dumps(big))          # the full payload is unchanged
 up = core.ui_update(sfj, "[]", 0, "{}")
 assert jsl_ok(up) and up["changed"]["checks"] == 1 and up["changed"]["table"] == 1
 md = core.summary_markdown(pr["state_json"])
 assert "## Checks" in md and "Run 5 was lost" in md and "What the model sees" in md
 assert core.hidden_copy_script(stc, custom_script.strip()).startswith('New Table( "Custom Design - Suzuki (synthetic) (DOE Analyzer copy)", Invisible')
 print("analysis flow ok")
+
+# ---------------------------------------------------------------------------
+# 8) DOE Interviewer session (fixture written by DOE Interviewer's own code)
+# ---------------------------------------------------------------------------
+sess = FT.read("interviewer_session.json")
+im = core.import_interviewer_session(stc, sess)
+assert im["ok"] == 1, im["error"]
+ctx = json.loads(im["state_json"])["context"]
+iv = ctx["interviewer"]
+assert iv["process"].startswith("Suzuki") and iv["expected_effects"][1] == "Temperature x Catalyst interaction"
+assert ctx["goal"] == "Maximize yield while keeping impurity low" and ctx["important_response"] == "Yield"
+assert any("Residual Pd" in n for n in im["notes"]) and any("noise standard deviation of about 1" in n for n in im["notes"])
+assert iv["factor_notes"][0]["notes"].startswith("Above 95")
+assert "expected_effects" in json.dumps(core.build_payload(im["state_json"])["context"])
+assert core.import_interviewer_session(stc, '{"app": "DOE Analyzer"}')["ok"] == 0
+assert core.import_interviewer_session(stc, "{not json")["ok"] == 0
+# imported before the table: kept when the table is loaded
+pre = core.import_interviewer_session(core.new_state(), sess)
+after = json.loads(core.load_table(pre["state_json"], json.dumps(info))["state_json"])
+assert after["context"]["interviewer"]["process"].startswith("Suzuki") and after["context"]["goal"].startswith("Maximize")
+# expected noise against JMP's RMSE
+assert any(c["code"] == "noise_larger" for c in C.fit_checks(dict(fy, rmse=2.5), des, None, 1.0))
+assert any(c["code"] == "noise_smaller" for c in C.fit_checks(dict(fy, rmse=0.4), des, None, 1.0))
+assert not any(c["code"].startswith("noise") for c in C.fit_checks(fy, des, None, 1.0))
+print("interviewer session ok")
 print("ALL OK")

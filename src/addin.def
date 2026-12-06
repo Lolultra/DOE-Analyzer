@@ -1,6 +1,6 @@
 id=com.doeanalyzer
 name=DOE Analyzer
 supportJmpSE=0
-addinVersion=0.1.0
+addinVersion=0.2.0
 minJmpVersion=19
 supportedWindowsArchitecture=Any
