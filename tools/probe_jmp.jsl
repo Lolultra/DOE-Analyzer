@@ -1,5 +1,5 @@
 //////////////////////////////////////////////////////////////////////////
-//	DOE Analyzer - tools/probe_jmp.jsl
+//	DOE Analyzer - tools/probe_jmp.jsl  (version 2)
 //
 //	Tries the JSL calls DOE Analyzer will build on and writes what JMP
 //	answers into one folder that you send back. Every step runs inside
@@ -17,6 +17,11 @@
 //	Your table is not changed: the probe makes a hidden copy and fits the
 //	table's Model script on the copy. The folder holds the table (with its
 //	values) and the report, so treat it like the table itself.
+//
+//	Version 2 also tries the steps after the first fit, on the copy: the
+//	Profiler with desirability (Maximize Desirability, Remember Settings),
+//	saved studentized residuals and Cook's D, Durbin-Watson, Box-Cox, and a
+//	refit with one effect less. Each is only tried; failures are recorded.
 //////////////////////////////////////////////////////////////////////////
 
 Names Default To Here( 1 );
@@ -330,6 +335,145 @@ If( copy_txt != "",
 	);
 );
 
+//_____ 8. steps after the first fit (all on the hidden copy) _______________//
+
+If( !Is Empty( fm1 ),
+	// Profiler with desirability, as in JMP Community examples
+	pf = Empty();
+	Try(
+		fm1 << Profiler( 1, Confidence Intervals( 1 ), Desirability Functions( 1 ) );
+		doea_probe:add( "Profiler( 1, Confidence Intervals( 1 ), Desirability Functions( 1 ) )", "OK", "" ),
+		doea_probe:add( "Profiler( 1, Confidence Intervals( 1 ), Desirability Functions( 1 ) )", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		pf = Report( fm1 )["Prediction Profiler"] << Get Scriptable Object;
+		doea_probe:add( "Prediction Profiler scriptable object", If( Is Empty( pf ), "FAILED: empty", "OK" ), "" ),
+		doea_probe:add( "Prediction Profiler scriptable object", "FAILED: " || Char( exception_msg ), "" )
+	);
+	If( !Is Empty( pf ),
+		Try(
+			pf << Maximize Desirability;
+			doea_probe:add( "Maximize Desirability", "OK", "" ),
+			doea_probe:add( "Maximize Desirability", "FAILED: " || Char( exception_msg ), "" )
+		);
+		Try(
+			pf << Remember Settings;
+			doea_probe:add( "Remember Settings", "OK", "" ),
+			doea_probe:add( "Remember Settings", "FAILED: " || Char( exception_msg ), "" )
+		);
+		Try(
+			ps = pf << Get Script;
+			doea_probe:add( "Get Script (profiler, holds the optimum as Term Value)", "OK", Char( Name Expr( ps ) ) ),
+			doea_probe:add( "Get Script (profiler, holds the optimum as Term Value)", "FAILED: " || Char( exception_msg ), "" )
+		);
+		Try(
+			rs = Report( fm1 ) << XPath( "//OutlineBox[text()='Remembered Settings']//TableBox" );
+			g = "";
+			If( N Items( rs ) > 0, g = As JSON Expr( rs[1] << Get ) );
+			doea_probe:add( "Remembered Settings table", If( N Items( rs ) > 0, "OK", "FAILED: not found" ), g ),
+			doea_probe:add( "Remembered Settings table", "FAILED: " || Char( exception_msg ), "" )
+		);
+	);
+
+	// saved residual columns (on the copy only)
+	nc0 = N Cols( dt2 );
+	Try(
+		fm1 << Studentized Residuals;
+		doea_probe:add( "Studentized Residuals (save column)", If( N Cols( dt2 ) > nc0, "OK", "FAILED: no new column" ), "" ),
+		doea_probe:add( "Studentized Residuals (save column)", "FAILED: " || Char( exception_msg ), "" )
+	);
+	nc1 = N Cols( dt2 );
+	Try(
+		// parsed at run time: if JMP does not accept the apostrophe in this
+		// message name, only this step fails, not the whole probe
+		Eval( Parse( "fm1 << Cook's D Influence" ) );
+		doea_probe:add( "Cook's D Influence (save column)", If( N Cols( dt2 ) > nc1, "OK", "FAILED: no new column" ), "" ),
+		doea_probe:add( "Cook's D Influence (save column)", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		r = "";
+		For( i = nc0 + 1, i <= N Cols( dt2 ), i++,
+			c = Column( dt2, i );
+			r = r || (c << Get Name) || ": " || As JSON Expr( As List( c << Get Values ) ) || "\!N";
+		);
+		doea_probe:add( "New columns on the copy", "OK", r ),
+		doea_probe:add( "New columns on the copy", "FAILED: " || Char( exception_msg ), "" )
+	);
+
+	// diagnostics as report options
+	Try(
+		fm1 << Durbin Watson Test( 1 );
+		doea_probe:add( "Durbin Watson Test( 1 )", "OK", "" ),
+		doea_probe:add( "Durbin Watson Test( 1 )", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		fm1 << Box Cox Y Transformation( 1 );
+		doea_probe:add( "Box Cox Y Transformation( 1 )", "OK", "" ),
+		doea_probe:add( "Box Cox Y Transformation( 1 )", "FAILED: " || Char( exception_msg ), "" )
+	);
+
+	// the report and the fit script after all options: shows how JMP writes them
+	Try(
+		gs2 = fm1 << Get Script;
+		doea_probe:add( "Get Script (fit, after the options)", "OK", Char( Name Expr( gs2 ) ) ),
+		doea_probe:add( "Get Script (fit, after the options)", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		xml2 = Report( fm1 ) << Get XML;
+		Save Text File( doea_probe:dir || "probe_report_after.xml", xml2 );
+		doea_probe:add( "Get XML (after the options)", "OK", "saved as probe_report_after.xml" ),
+		doea_probe:add( "Get XML (after the options)", "FAILED: " || Char( exception_msg ), "" )
+	);
+	Try(
+		tbs2 = Report( fm1 ) << XPath( "//TableBox" );
+		s2 = "";
+		For( i = 1, i <= Min( N Items( tbs2 ), 60 ), i++,
+			g = "";
+			m = "";
+			Try( g = As JSON Expr( tbs2[i] << Get ), g = "Get FAILED: " || Char( exception_msg ) );
+			Try( m = As JSON Expr( As List( tbs2[i] << Get As Matrix ) ), m = "Get As Matrix FAILED: " || Char( exception_msg ) );
+			s2 = s2 || "-- TableBox " || Char( i ) || "\!NGet: " || g || "\!NGet As Matrix: " || m || "\!N";
+		);
+		Save Text File( doea_probe:dir || "probe_tables_after.txt", s2 );
+		doea_probe:add( "TableBox reads (after the options)", "OK", Char( N Items( tbs2 ) ) || " table boxes | probe_tables_after.txt" ),
+		doea_probe:add( "TableBox reads (after the options)", "FAILED: " || Char( exception_msg ), "" )
+	);
+);
+
+// a refit with one effect less, written the way DOE Analyzer writes it
+If( !Is Empty( dt2 ) & model_txt != "",
+	Try(
+		Python Submit( "\[
+a = doea_probe_a
+doea_probe_red = ''
+out = []
+done = False
+for x in a:
+    key = x.replace(' ', '').lower()
+    if not done and key.startswith('effects('):
+        parts = doea_probe_top_args(x)
+        if len(parts) < 2:
+            break
+        out.append('Effects( ' + ', '.join(parts[:-1]) + ' )')
+        done = True
+    elif key.startswith('run'):
+        continue
+    else:
+        out.append(x)
+if done:
+    doea_probe_red = 'Fit Model( ' + ', '.join(out + ['Run']) + ' )'
+]\" );
+		red_txt = Python Get( doea_probe_red );
+		If( red_txt == "",
+			doea_probe:add( "Refit with one effect less", "FAILED: could not write the script", "" )
+		,
+			fm2 = Eval( Parse( "dt2 << " || red_txt ) );
+			doea_probe:add( "Refit with one effect less", If( Is Empty( fm2 ), "FAILED: no object returned", "OK" ), "script: " || red_txt );
+		),
+		doea_probe:add( "Refit with one effect less", "FAILED: " || Char( exception_msg ), "" )
+	)
+);
+
 //_____ done ________________________________________________________________//
 
 Save Text File( doea_probe:dir || "probe_results.txt", doea_probe:txt );
@@ -341,7 +485,7 @@ New Window( "DOE Analyzer probe - done",
 			Text Box( "Please zip this folder and send it:", <<Set Wrap( 500 ) ),
 			Text Edit Box( doea_probe:dir, <<Set Width( 500 ) ),
 			Spacer Box( Size( 0, 8 ) ),
-			Text Box( "Also send a screenshot of the Fit Least Squares report window: it should show two small 'DOE Analyzer probe' panels.\!N\!nThe hidden copy of the table closes when you close JMP.", <<Set Wrap( 500 ) )
+			Text Box( "Also send a screenshot of the first Fit Least Squares report window: it should show two small 'DOE Analyzer probe' panels and the Prediction Profiler.\!N\!NThe hidden copy of the table closes when you close JMP.", <<Set Wrap( 500 ) )
 		)
 	)
 );

@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+- tools/probe_jmp.jsl version 2: after the first fit it also tries, on the
+  hidden copy, the Profiler with desirability (Maximize Desirability,
+  Remember Settings, the profiler's script with the optimum), saved
+  studentized residuals and Cook's D, Durbin-Watson, Box-Cox, the fit script
+  after these options, the report again (probe_report_after.xml,
+  probe_tables_after.txt), and a refit with one effect less written the way
+  DOE Analyzer writes it. One run covers most of recordings R7 and R8.
 - Review fixes:
   - The consent dialog is asked once per table (declining counts as an
     answer); "What the model may see..." changes the choice at any time and
