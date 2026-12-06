@@ -555,6 +555,7 @@ doea_NS:build_window = Function( {},
 				Button Box( "New analysis", doea_NS:on_new_analysis() ),
 				Button Box( "Save session...", doea_NS:save_session() ),
 				Button Box( "Load session...", doea_NS:load_session() ),
+				Button Box( "Export for DOE Interviewer...", doea_NS:export_for_interviewer() ),
 				Button Box( "Help", doea_NS:show_help() ),
 				Button Box( "About AI use", doea_NS:show_disclaimer( 1 ) )
 			)

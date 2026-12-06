@@ -77,7 +77,7 @@ if doea_pydir not in sys.path:
     sys.path.insert(0, doea_pydir)
 # dependency order: doea_util first (the others import names from it)
 for _doea_m in ['doea_util', 'doea_jsl', 'doea_design', 'doea_checks', 'doea_facts', 'doea_model',
-               'doea_grounding', 'doea_core', 'doea_llm']:
+               'doea_grounding', 'doea_next', 'doea_core', 'doea_llm']:
     globals()[_doea_m] = importlib.reload(importlib.import_module(_doea_m))
 doea_out = 'ok'
 ]\" );
