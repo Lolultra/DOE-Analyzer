@@ -1,0 +1,8 @@
+# DOE Analyzer - Python dependencies
+# Checked at every start by pythonPackageCheck_1.0.jsl (JMP's package checker).
+# Minimum versions = the versions JMP's LLM Report Chat add-in uses (tested with JMP);
+# on JMP 19+ the newest allowed version is installed, on JMP 18 exactly this version.
+markdown>=3.10.2  # formatting of the chat
+openai>=2.42.0  # OpenAI models (Responses API)
+anthropic>=0.110.0  # Claude: Anthropic API and Microsoft Foundry (Azure)
+google-genai>=2.9.0  # Gemini models

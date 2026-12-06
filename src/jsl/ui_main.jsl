@@ -1,0 +1,438 @@
+//////////////////////////////////////////////////////////////////////////
+//	DOE Analyzer - ui_main.jsl
+//	Guide window: chat and answers (left); analysis path, DOE table,
+//	checks and cards (right). All refresh functions read the view model
+//	from doea_core.view() - JSL never parses the state JSON itself.
+//////////////////////////////////////////////////////////////////////////
+
+Names Default To Here( 1 );
+
+doea_NS:chat_w = 560;
+doea_NS:chat_h = 430;
+doea_NS:side_w = 380;
+doea_NS:margin = 20;		// space between the content and the window edges
+doea_NS:column_gap = 28;	// space between the chat column and the side panel
+
+// colours (RGB 0-1). Every styling call goes through Try(): an option a JMP
+// version does not support is skipped instead of breaking the window.
+doea_NS:colors = Associative Array();
+doea_NS:colors["brand"] = {0.059, 0.420, 0.361};		// header green-teal (also the chat avatar)
+doea_NS:colors["brand_soft"] = {0.83, 0.93, 0.91};	// subtitle on the header
+doea_NS:colors["answer"] = {0.945, 0.975, 0.965};		// answer card
+doea_NS:colors["card"] = {1.0, 0.973, 0.906};			// proposal card (amber)
+doea_NS:colors["high"] = {0.91, 0.965, 0.92};			// confidence banners
+doea_NS:colors["medium"] = {1.0, 0.95, 0.86};
+doea_NS:colors["low"] = {1.0, 0.92, 0.92};
+
+doea_NS:rgb = Function( {key},
+	{Default Local},
+	c = doea_NS:colors[key];
+	RGB Color( c[1], c[2], c[3] );
+);
+
+doea_NS:bg = Function( {box, key},
+	{Default Local},
+	ok = 0;
+	Try( box << Background Color( doea_NS:rgb( key ) ); ok = 1 );
+	ok;
+);
+doea_NS:free_label = "(answer in the text box)";
+doea_NS:html_n = 0;
+doea_NS:html_file = "";
+
+//_____ helpers ____________________________________________________________//
+
+// While the model is working, nothing may change the analysis state (the
+// answer would overwrite it). Returns 1 when busy (and tells the user).
+doea_NS:busy_guard = Function( {},
+	If( doea_NS:busy,
+		Try( Caption( "Please wait until the model has answered (or press 'Cancel waiting')." ); Wait( 2 ); Caption( Remove ) );
+		1
+	,
+		0
+	)
+);
+
+doea_NS:clear_box = Function( {holder_name},
+	// delete the single child that refresh functions put into a holder box
+	{Default Local},
+	b = Eval( Parse( "doea_NS:" || holder_name ) );
+	If( !Is Empty( b ), Try( b << Delete Box(), Try( b << Delete ) ) );
+);
+
+doea_NS:gray = Function( {txt},
+	Text Box( txt, <<Text Color( "Gray" ), <<Set Wrap( doea_NS:side_w - 20 ) )
+);
+
+doea_NS:index_of = Function( {lst, val},
+	{Default Local},
+	k = 1;
+	For( i = 1, i <= N Items( lst ), i++,
+		If( lst[i] == val, k = i; Break() )
+	);
+	k;
+);
+
+// inner padding for every section of the side panel
+doea_NS:section = Function( {content},
+	Border Box( Left( 8 ), Right( 6 ), Top( 6 ), Bottom( 8 ), content )
+);
+
+//_____ chat ______________________________________________________________//
+
+// Load new chat HTML into the browser box. Only called when the chat changed.
+doea_NS:show_chat_html = Function( {html},
+	{Default Local},
+	If( !Is String( html ) | html == "", Return( 0 ) );
+	old = doea_NS:html_file;
+	doea_NS:html_n++;
+	// unique file name each time so the browser box does not show a cached page
+	doea_NS:html_file = doea_NS:tmp_dir || "doea_chat_" || Char( doea_NS:html_n ) || ".html";
+	Save Text File( doea_NS:html_file, html );
+	doea_NS:chat_WBB << Navigate( doea_NS:html_file );
+	If( old != "", Try( Delete File( old ) ) );
+	1;
+);
+
+doea_NS:render_chat = Function( {}, doea_NS:refresh_view( 0 ) );
+
+//_____ question controls __________________________________________________//
+
+doea_NS:render_question = Function( {v},
+	{Default Local},
+	doea_NS:clear_box( "q_content" );
+	at = v["answer_type"];
+	opts = v["options"];
+	doea_NS:q_type = at;
+	doea_NS:q_choice = Empty();
+	c = V List Box();
+	If( N Items( opts ) > 0,
+		If( at == "single_choice" | at == "confirm",
+			doea_NS:q_choice = Radio Box( Insert( Eval List( {doea_NS:free_label} ), opts ) );
+			c << Append( doea_NS:q_choice );
+		,
+			at == "multi_choice",
+			doea_NS:q_choice = Check Box( opts );
+			c << Append( doea_NS:q_choice );
+		)
+	);
+	doea_NS:q_content = c;
+	doea_NS:question_HOLD << Append( c );
+	doea_NS:answer_TEB << Set Hint(
+		If( at == "number", "Type a number (with units if useful) ...", "Type your answer, or pick an option above and add a comment ..." )
+	);
+);
+
+doea_NS:collect_answer = Function( {},
+	{Default Local},
+	choice = "";
+	If( !Is Empty( doea_NS:q_choice ),
+		If( doea_NS:q_type == "multi_choice",
+			sel = doea_NS:q_choice << Get Selected;
+			If( Is List( sel ),
+				If( N Items( sel ) > 0, choice = Concat Items( sel, ", " ) ),
+				If( Is String( sel ), choice = sel )
+			);
+		,
+			sel = doea_NS:q_choice << Get Selected;
+			If( Is String( sel ),
+				If( sel != doea_NS:free_label, choice = sel )
+			);
+		)
+	);
+	txt = Trim( doea_NS:answer_TEB << Get Text );
+	If( choice != "" & txt != "", choice || ". " || txt,
+		choice != "", choice,
+		txt
+	);
+);
+
+//_____ analysis path (stage list) _________________________________________//
+
+doea_NS:render_stages = Function( {v},
+	{Default Local},
+	doea_NS:clear_box( "stage_content" );
+	g = Line Up Box( N Col( 2 ) );
+	For( i = 1, i <= N Items( v["stage_lines"] ), i++,
+		mark = v["stage_marks"][i];
+		g << Append( Text Box( Match( mark, "done", "done", "now", "now", "" ),
+			<<Set Font Size( 8 ), <<Set Font Style( "Bold" ),
+			<<Text Color( Match( mark, "done", "Gray", "now", "Green", "Gray" ) ) ) );
+		g << Append( Text Box( v["stage_lines"][i],
+			<<Set Font Style( If( mark == "now", "Bold", "Plain" ) ),
+			<<Text Color( If( mark == "todo", "Gray", "Black" ) ) ) );
+	);
+	doea_NS:stage_content = g;
+	doea_NS:stage_HOLD << Append( g );
+);
+
+//_____ full refresh _______________________________________________________//
+
+doea_NS:refresh = Function( {}, doea_NS:refresh_view( 1 ) );
+
+doea_NS:sigs = Associative Array();	// last drawn version of each section
+
+// Redraw only what changed. One Python call returns the view, the chat HTML
+// (only if the chat changed) and a change flag per section.
+doea_NS:refresh_view = Function( {with_cards},
+	{Default Local},
+	doea_state = doea_NS:state_json;
+	doea_chat = doea_NS:chat_json;
+	doea_pending = If( doea_NS:busy, 1, 0 );
+	doea_sigs = As JSON Expr( doea_NS:sigs );
+	Python Send( doea_state );
+	Python Send( doea_chat );
+	Python Send( doea_pending );
+	Python Send( doea_sigs );
+	u = doea_NS:py( "doea_core.ui_update(doea_state, doea_chat, int(doea_pending), doea_sigs)" );
+	If( doea_NS:py_failed( u ), Return( 0 ) );
+	If( !Is Associative Array( u ), Return( 0 ) );
+	v = u["view"];
+	ch = u["changed"];
+	If( ch["chat"] == 1, doea_NS:show_chat_html( u["chat_html"] ) );
+	If( ch["question"] == 1, doea_NS:render_question( v ) );
+	If( ch["stages"] == 1, doea_NS:render_stages( v ) );
+	If( ch["header"] == 1,
+		doea_NS:phase_TB << Set Text( "Step " || Char( v["stage_index"] ) || " of " || Char( v["n_stages"] - 1 ) || ":  " || v["stage_label"] );
+		Try( doea_NS:progress_TB << Set Text( v["progress"] ) );
+		doea_NS:table_TB << Set Text( If( v["table"] == "", "No DOE table loaded yet.", "Table: " || v["table"] ) );
+	);
+	doea_NS:sigs = u["sigs"];
+	1;
+);
+
+//_____ button handlers ____________________________________________________//
+
+doea_NS:on_send = Function( {},
+	{Default Local},
+	If( doea_NS:busy, Return( 0 ) );
+	If( !doea_NS:connected, doea_NS:warn( "Select and connect a model first." ); Return( 0 ) );
+	doea_NS:chat_add( "system", "The guided analysis steps arrive in the next version of DOE Analyzer. This version tests the model connection and the window.", "" );
+	doea_NS:refresh_view( 0 );
+	0;
+);
+
+doea_NS:on_load_table = Function( {},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	doea_NS:warn( "Loading a DOE table arrives in the next version of DOE Analyzer." );
+	0;
+);
+
+doea_NS:on_new_analysis = Function( {},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	If( doea_NS:started,
+		If( !doea_NS:confirm( "New analysis", "Discard the current analysis? Save it first with 'Save session' if you want to keep it." ),
+			Return( 0 )
+		)
+	);
+	doea_NS:reset_analysis();
+	doea_NS:refresh();
+);
+
+doea_NS:suppress_select = 0;
+
+doea_NS:set_model_combo = Function( {idx},
+	// change the selection without running the connect script
+	doea_NS:suppress_select = 1;
+	Try( doea_NS:model_CB << Set( idx ) );
+	doea_NS:suppress_select = 0;
+);
+
+doea_NS:on_model_select = Function( {},
+	{Default Local},
+	If( doea_NS:suppress_select, Return( 0 ) );
+	If( doea_NS:busy_guard(),
+		doea_NS:refresh_model_combo();
+		Return( 0 );
+	);
+	name = doea_NS:model_CB << Get Selected;
+	If( name == doea_NS:no_model,
+		doea_NS:connected = 0;
+		doea_NS:model = "";
+		doea_NS:status_TB << Set Text( "not connected" );
+		doea_NS:status_TB << Text Color( "Orange" );
+		Return( 0 );
+	);
+	If( !doea_NS:connect( name ), doea_NS:set_model_combo( 1 ) );
+);
+
+doea_NS:no_model = "-- select a model --";
+
+doea_NS:refresh_model_combo = Function( {},
+	{Default Local},
+	items = Insert( Eval List( {doea_NS:no_model} ), doea_NS:model_list );
+	doea_NS:suppress_select = 1;
+	doea_NS:model_CB << Set Items( items );
+	doea_NS:suppress_select = 0;
+	If( doea_NS:connected & doea_NS:model != "",
+		doea_NS:set_model_combo( doea_NS:index_of( items, doea_NS:model ) ),
+		doea_NS:set_model_combo( 1 )
+	);
+);
+
+doea_NS:show_help = Function( {},
+	New Window( "DOE Analyzer - Help",
+		Text Box( Load Text File( doea_NS:addin_dir || "README.md" ), <<Set Wrap( 700 ) )
+	)
+);
+
+//_____ window _____________________________________________________________//
+
+doea_NS:apply_styles = Function( {},
+	// header: white text only if the background colour could be set
+	If( doea_NS:bg( doea_NS:header_BB, "brand" ),
+		Try( doea_NS:title_TB << Text Color( "White" ) );
+		Try( doea_NS:subtitle_TB << Text Color( doea_NS:rgb( "brand_soft" ) ) );
+		Try( doea_NS:phase_TB << Text Color( "White" ) );
+		Try( doea_NS:progress_TB << Text Color( "White" ) );
+	,
+		Try( doea_NS:subtitle_TB << Text Color( "Gray" ) );
+		Try( doea_NS:progress_TB << Text Color( "Gray" ) );
+	);
+	doea_NS:bg( doea_NS:answer_BB, "answer" );
+);
+
+// Laptops with display scaling: make the window fit the screen. JMP has no
+// screen-size function; a hidden maximized window gives the usable size.
+doea_NS:fit_to_screen = Function( {},
+	{Default Local},
+	sz = {};
+	Try(
+		tw = New Window( "DOE Analyzer size check", Show Menu( 0 ), Show Toolbars( 0 ), <<Show Window( 0 ), Text Box( "" ) );
+		tw << Maximize Window( 1 );
+		sz = tw << Get Window Size;
+		tw << Close Window;
+	);
+	If( N Items( sz ) < 2, Return( 0 ) );
+	w = sz[1];
+	h = sz[2];
+	If( w < 400 | h < 300, Return( 0 ) );	// implausible: keep the defaults
+	need_w = doea_NS:chat_w + doea_NS:side_w + doea_NS:column_gap + 2 * doea_NS:margin + 40;
+	need_h = doea_NS:chat_h + 430;
+	If( w < need_w,
+		doea_NS:side_w = Max( 320, doea_NS:side_w - (need_w - w) / 2 );
+		doea_NS:chat_w = Max( 420, w - doea_NS:side_w - doea_NS:column_gap - 2 * doea_NS:margin - 40 );
+	);
+	If( h < need_h, doea_NS:chat_h = Max( 240, h - 430 ) );
+	doea_NS:log( "screen " || Char( w ) || " x " || Char( h ) || ": chat " || Char( doea_NS:chat_w ) || " x " || Char( doea_NS:chat_h ) || ", side " || Char( doea_NS:side_w ) );
+	1;
+);
+
+doea_NS:build_window = Function( {},
+	{Default Local},
+	doea_NS:fit_to_screen();
+	items = Insert( Eval List( {doea_NS:no_model} ), doea_NS:model_list );
+	doea_NS:main_WIN = New Window( "DOE Analyzer",
+		Show Menu( 0 ),
+		Show Toolbars( 0 ),
+		<<On Close( doea_NS:on_close() ),
+		// outer margin so nothing touches the window edges
+		Border Box( Left( doea_NS:margin ), Right( doea_NS:margin ), Top( 10 ), Bottom( 12 ),
+		V List Box(
+			doea_NS:header_BB = Border Box( Left( 16 ), Right( 16 ), Top( 10 ), Bottom( 10 ),
+				H List Box(
+					V List Box(
+						doea_NS:title_TB = Text Box( "DOE Analyzer", <<Set Font Size( 18 ), <<Set Font Style( "Bold" ) ),
+						doea_NS:subtitle_TB = Text Box( "Analyze your designed experiment with an AI guide  |  version " || doea_NS:version, <<Set Font Size( 9 ) )
+					),
+					Spacer Box( Size( 40, 0 ) ),
+					V List Box(
+						doea_NS:phase_TB = Text Box( "", <<Set Font Size( 11 ), <<Set Font Style( "Bold" ) ),
+						doea_NS:progress_TB = Text Box( "", <<Set Font Size( 11 ) )
+					)
+				)
+			),
+			Spacer Box( Size( 0, 8 ) ),
+			Panel Box( "Model and settings",
+				H List Box(
+					doea_NS:model_CB = Combo Box( items, doea_NS:on_model_select() ),
+					Spacer Box( Size( 8, 0 ) ),
+					doea_NS:status_TB = Text Box( "not connected", <<Text Color( "Orange" ) ),
+					Spacer Box( Size( 12, 0 ) ),
+					Button Box( "Configure models...", doea_NS:configure_models() ),
+					Spacer Box( Size( 20, 0 ) ),
+					Text Box( "Language " ),
+					doea_NS:lang_CB = Combo Box( doea_NS:languages ),
+					Spacer Box( Size( 10, 0 ) ),
+					Text Box( "Statistics experience " ),
+					doea_NS:level_CB = Combo Box( doea_NS:levels )
+				)
+			),
+			H List Box(
+				V List Box(
+					doea_NS:chat_WBB = Web Browser Box( "" ),
+					Spacer Box( Size( 0, 8 ) ),
+					doea_NS:answer_BB = Border Box( Left( 12 ), Right( 12 ), Top( 8 ), Bottom( 10 ), Sides( 15 ),
+						V List Box(
+							Text Box( "Your answer", <<Set Font Style( "Bold" ) ),
+							Spacer Box( Size( 0, 4 ) ),
+							doea_NS:question_HOLD = V List Box(),
+							doea_NS:answer_TEB = Text Edit Box( "", <<Set Width( doea_NS:chat_w - 26 ), <<Set N Lines( 3 ) ),
+							Spacer Box( Size( 0, 6 ) ),
+							H List Box(
+								doea_NS:send_BB = Button Box( "Send", doea_NS:on_send() ),
+								doea_NS:cancel_BB = Button Box( "Cancel waiting", doea_NS:cancel_requested = 1 ),
+								Spacer Box( Size( 12, 0 ) ),
+								// status text sits in the button row and only its text changes, so the
+								// layout never shifts while JMP waits for the model
+								doea_NS:thinking_TB = Text Box( "", <<Set Font Style( "Italic" ), <<Text Color( "Gray" ), <<Set Width( 300 ) )
+							)
+						)
+					),
+					Spacer Box( Size( 0, 6 ) ),
+					Text Box(
+						"AI-generated content: this add-in uses an LLM to explain results that JMP computed. Explanations can be wrong or incomplete, and quality depends on the selected model. Check conclusions against the JMP reports before you act on them. The design definition and your answers are sent to the selected model provider; results from your measured data only after you agree. Use only a provider approved for this information.",
+						<<Set Font Size( 8 ),
+						<<Text Color( "Gray" ),
+						<<Set Wrap( doea_NS:chat_w )
+					)
+				),
+				Spacer Box( Size( doea_NS:column_gap, 0 ) ),
+				V List Box(
+					doea_NS:table_OB = Outline Box( "DOE table",
+						doea_NS:section(
+							V List Box(
+								doea_NS:table_TB = Text Box( "No DOE table loaded yet.", <<Set Wrap( doea_NS:side_w - 20 ) ),
+								Spacer Box( Size( 0, 6 ) ),
+								doea_NS:load_BB = Button Box( "Load DOE table...", doea_NS:on_load_table() )
+							)
+						)
+					),
+					doea_NS:stage_OB = Outline Box( "Analysis path",
+						doea_NS:section( doea_NS:stage_HOLD = V List Box() )
+					)
+				)
+			),
+			Spacer Box( Size( 0, 10 ) ),
+			H List Box(
+				Button Box( "New analysis", doea_NS:on_new_analysis() ),
+				Button Box( "Save session...", doea_NS:save_session() ),
+				Button Box( "Load session...", doea_NS:load_session() ),
+				Button Box( "Help", doea_NS:show_help() ),
+				Button Box( "About AI use", doea_NS:show_disclaimer( 1 ) )
+			)
+		)
+		)
+	);
+	doea_NS:apply_styles();
+	doea_NS:chat_WBB << Set Stretch( "Off", "Off" );
+	doea_NS:chat_WBB << Set Size( doea_NS:chat_w, doea_NS:chat_h );
+	doea_NS:level_CB << Set( 2 );
+	doea_NS:cancel_BB << Enable( 0 );
+	doea_NS:q_content = Empty();
+	doea_NS:stage_content = Empty();
+	doea_NS:sigs = Associative Array();
+	doea_NS:q_choice = Empty();
+	doea_NS:chat_add( "system", "Welcome to **DOE Analyzer** " || doea_NS:version || ". Select a model above to test the connection.\!N\!NThis first version sets up the window, the model connection and the settings. Loading a DOE table and the guided analysis arrive in the next versions.", "" );
+	doea_NS:refresh();
+	doea_NS:main_WIN;
+);
+
+doea_NS:on_close = Function( {},
+	Try( If( doea_NS:html_file != "", Delete File( doea_NS:html_file ) ) );
+	Try( Close( doea_NS:dt_models, No Save ) );
+	doea_NS:cancel_requested = 1;	// stop a running wait loop
+	doea_NS:connected = 0;
+	doea_NS:main_WIN = Empty();
+	1;
+);

@@ -1,0 +1,770 @@
+//////////////////////////////////////////////////////////////////////////////////
+//                                                                              //
+//	Python Package Management Template                                          //
+//	Scott Allen                                                                 //
+//	JMP                                                                         //
+//                                                                              //
+// 	Template for checking and installing Python packages                        //
+//                                                                              //
+//////////////////////////////////////////////////////////////////////////////////
+
+
+/* To use this template
+
+==== STEP 1 ======================================================
+Include a "requirements.txt" in the root directory of your Add-In
+The requirements.txt file should have a list of all python dependencies with a recommended version.
+See the readme.txt for additional information on the supported version control operators
+
+For example:
+
+requirements.txt
+__________________________________________________________________
+ 
+# you can include comments
+python-pptx>=1.0.1
+numpy==2.4.3
+dummy_test==0.1.2  # you can include in-line comments
+__________________________________________________________________
+
+
+==== STEP 2 ======================================================
+Place the pythonPackageCheck_1.0.jsl file in the root directory of your addin. 
+If you change the location from the main add-in folder, adjust the filepath for the include(). 
+
+
+==== STEP 3 ======================================================
+Add the following two lines to the JSL script that runs when the Add-In is launched.
+**the lines must be run before executing any part of the script that requires the Python dependencies**:
+
+include( "pythonPackageCheck_1.0.jsl" );
+if( pythonPackageCheck_NS:initial_launch == 1 | pythonPackageCheck_NS:installDependencies > 0, stop() );
+
+
+==== STEP 4 ======================================================
+After running the python check script and installing all missing packages 
+or accepting version mismatches a new file is created in the Add-In root directory: check.txt with the data of the initialization.
+
+If this file is present and all Python packages comply with the requirements.txt file, 
+the initial package checking window will not appear and the Add-In will launch.
+
+
+*/
+
+names default to here(1);
+if( !namespace exists( "pythonPackageCheck_NS" ), new namespace( "pythonPackageCheck_NS" ) );
+
+parseRequirements_fxn = function( {rawText},
+	
+	// parse the requirements file for python packages, versions, and operators
+	// return an array of package information and boolean value if this is an initial launch
+	
+	{default local},
+
+	reqAA = associative array();
+
+	// version operators (only use == for now, but could update in a future version)
+	ops = {"===", "==", ">=", "<=", "!=", "~=", ">", "<"};
+
+	lines = words( rawText, "\!N" );
+
+	For( i = 1, i <= n items( lines ), i++,
+
+		this_line = trim( lines[i] );
+
+		// Remove inline comments
+		If( contains( this_line, "#" ),
+			this_line = trim( left( this_line, contains( this_line, "#" ) - 1 ) )
+		);
+
+		// Skip blank lines and full-line comments
+		If( this_line == "",
+			continue()
+		);
+
+		// Default values
+		pkg = this_line;
+		op = "";
+		ver = "";
+		extras = "";
+
+		// Find first recognized version operator
+		For( j = 1, j <= n items( ops ), j++,
+			pos = contains( this_line, ops[j] );
+
+			If( pos > 0,
+				op = ops[j];
+				pkg = trim( left( this_line, pos - 1 ) );
+				ver = trim( substr( this_line, pos + length( op ) ) );
+				Break();
+			);
+		);
+
+		// Capture extras: uvicorn[standard] -> pkg=uvicorn, extras=standard
+		bracketPos = contains( pkg, "[" );
+
+		If( bracketPos > 0,
+			extras = word( 1, word( 2, pkg, "[" ), "]" );
+			pkg = trim( left( pkg, bracketPos - 1 ) );
+		);
+
+		// Store result
+		eval( eval expr( reqAA[pkg] = associative array(
+			{
+				{"operator", expr( op )},
+				{"recommended_version", expr( ver )},
+				{"extras", expr( extras )},
+				{"installed", "no"},
+				{"installed_version", ""}				
+			}
+		)));
+	);
+
+	reqAA
+);
+
+write_check_file = function( {text_file_path},
+	
+	// text_file_path = check_file_path;
+	
+	save text file(
+		text_file_path,
+		"initialization complete\!r" || char(as date(today()))
+	)
+	
+);
+
+get_v18_version = function( {pkg,operator,rec_version},
+
+	/* 
+		pkg = recommended[this_row];
+		operator = ">" operator[this_row];
+		rec_version=recommended_version[this_row];
+	*/
+	
+	{defaul local},
+	
+	python send(pkg);
+	get_version_string = "\[
+import tempfile
+import uuid
+from pathlib import Path
+from jmputils import jpip
+
+log_path = Path(tempfile.gettempdir()) / f"jpip_{uuid.uuid4().hex}.log"
+
+try:
+    jpip("index", f'versions {pkg} --log "{log_path}"')
+
+    if not log_path.exists():
+        raise RuntimeError(f"pip did not create its log file: {log_path}")
+
+    output = log_path.read_text(encoding="utf-8", errors="replace")
+    line = next(
+        line for line in output.splitlines()
+        if "Available versions:" in line
+    )
+    versions = [
+        v.strip()
+        for v in line.split("Available versions:", 1)[1].split(",")
+    ]
+finally:
+    log_path.unlink(missing_ok=True)
+	]\";
+	
+	python submit( get_version_string );
+	version_list = python get( versions );
+	
+	// version list is a list of version from pypi
+	// most recent version is 1st in list	
+	try( 
+		match( operator,
+			">",
+			v_loc = loc( version_list, recommended_version[this_row] );
+			install_version = version_list[v_loc-1];	// version location + 1 version
+		,	
+			"<",
+			v_loc = loc( version_list, recommended_version[this_row] );
+			install_version = version_list[v_loc+1];	// version location - 1 version
+		,
+			"!=",
+			v_loc = loc( version_list, recommended_version[this_row] );
+			install_version = version_list[v_loc+1];	// version location - 1 version
+		)
+	,	
+		// could not find a suitable package
+		install_version = {"_null"}
+		
+	);
+	
+	return( install_version )
+	
+);
+
+installPackages_fxn = function( {},
+	
+	// install necessary and uninstalled python packages
+	installPackages = {};
+	installVersions = {};
+	currentVersion = {};
+	recVersion = {};
+	
+	progress_PB << visibility( "Visible" );
+	
+	sel_rows = packageCheck_TABLE << get selected rows;
+	sel_rows = as list( sel_rows );
+	
+	// create the lists of strings to send to jpip
+	// version dependent since == operator is only available in JMP 18
+	// if other operators are present & JMP v18 is running, need to identify the version manually
+	for( i = 1, i <= n items( sel_rows ), i++,
+		this_row = sel_rows[i];
+		insert into( installPackages, recommended[this_row] );
+		if( jmp_version > 18,
+				
+			// JMP version >= 19, use the operator that is in the req file
+			insert into( installVersions, recommended[this_row] || operator[this_row] || recommended_version[this_row]);
+		,
+			// JMP version < 19, manually determine the appropriate version
+			if( operator[this_row] == "!=" | operator[this_row] == ">" | operator[this_row] == "<",
+				
+				// find next best version if <, >, or !=
+				get_v18_version( recommended[this_row], operator[this_row], recommended_version[this_row]);
+				insert into( installVersions, recommended[this_row] || "==" || install_version[1]; );
+			,
+				// hard code the == operator for ==, >=, <= 
+				insert into( installVersions, recommended[this_row] || "==" || recommended_version[this_row]);
+			);
+		);
+		insert into( currentVersion, reqs_AA[recommended[this_row]]["installed_version"] );
+		insert into( recVersion, reqs_AA[recommended[this_row]]["recommended_version"] );
+	);
+
+	not_installed_package = {};
+	packageCheck_TABLE << set selected rows( {} );
+	for( i = 1, i <= n items( installPackages ), i++,
+		
+		pkg = installPackages[i];
+		pkg_ver = installVersions[i];
+		
+		if( contains(installVersions[i], "_null" ) > 0,
+			
+			// could not find a suitable version
+			substitute( installVersions[i], "_null", "" );
+			insert into( not_installed_package, pkg );
+			progress_TABLE << add row;
+			progress_TABLE[string col box(1)] << add element( pkg );
+			progress_TABLE[string col box(2)] << add element( "problem installing" );
+			continue()
+		);
+		progress_TABLE << add row;
+		progress_TABLE[string col box(1)] << add element( pkg_ver );
+		
+		// uninstall prior version if it exists
+		if( currentVersion[i] != "",
+			progress_TABLE[string col box(2)] << add element( "uninstalling" );
+			pythonCheck_WIN << inval;
+			pythonCheck_WIN << update window;		
+			uninstall_str = "jpip( 'uninstall', '^pkg^' )";
+			uninstall_str = eval insert( uninstall_str );
+			python submit( uninstall_str );
+		);
+		
+		// install the new version
+		temp = progress_TABLE[string col box(2)] << get;
+		temp[i] = "installing";
+		progress_TABLE[string col box(2)] << set( temp );
+		pythonCheck_WIN << inval;
+		pythonCheck_WIN << update window;			
+		install_str = "jpip( 'install', '^pkg_ver^' )";
+		install_str = eval insert( install_str );
+		python submit( install_str );
+		
+		temp = progress_TABLE[string col box(2)] << get;
+		temp[n items( temp )] = "complete";
+		progress_TABLE[string col box(2)] << set( temp );
+		
+		// update cells in the Status table
+		// find the row
+		this_pkg_loc = loc( recommended, pkg )[1];
+		
+		// change the icon
+		packageCheck_TABLE[1][this_pkg_loc][2] << delete;
+		packageCheck_TABLE[1][this_pkg_loc][2] << sib prepend( icon box( "CheckCircle") );
+		
+		// installed version (get the actual version in case a non "==" operator is used)
+		python send(pkg);
+		python submit( "\[
+installed_version = version(pkg)
+		]\");
+		new_version = python get(installed_version);
+		
+		temp_vals = packageCheck_TABLE[5] << get;
+		temp_vals[this_pkg_loc] = new_version;
+		packageCheck_TABLE[5] << set( temp_vals );
+		
+		temp_vals = packageCheck_TABLE[6] << get;
+		temp_vals[this_pkg_loc] = "updated";
+		packageCheck_TABLE[6] << set( temp_vals );
+
+	);
+	
+	progress_TB << visibility( "Visible");
+	
+	if( n items( not_installed_package ) > 0,
+		// some packages were skipped
+		not_installed_table = table box( 
+			string col box( "packages", not_installed_package )
+		);
+		
+		install_string = "import jmp\!rfrom jmputils import jpip\!r";
+		for( i = 1, i <= n items( not_installed_package ), i++, 
+			install_string = install_string || "jpip('install','" || not_installed_package[i] || "')\!r"; 
+		);
+		new window( "Package installation summary",
+			show menu(0),
+			show toolbars(0),
+			panel box( "Warning", 
+				text box( "The following packages could not be installed.\!r"), 
+				not_installed_table,
+				text box( "\!rThis is usually due to a JMP Python version incompatibility with the recommended package.\!r" ),
+				text box( "Contact the Add-In owner for support or try manually installing a different version by copy/pasting this script into a Python script window, or running the following script.\!r
+Note that the Add-In functionality may be impacted by running on a different package version.\!r" ),
+				spacer box( size(0,10) ),
+				sb = script box(install_string,"Python"),
+				button box( "Run Python Script", 
+					try(
+						sb << run;
+						new window( "Successful Installation",
+							show menu(0),
+							show toolbars(0),
+							panel box( "Successful Installation", 
+								text box( "\!rThe following packages were successfully installed\!r" ),
+								not_installed_table
+							),
+						),
+						new window( "Unsuccessful Installation",
+							show menu(0),
+							show toolbars(0),
+							panel box( "Unsuccessful Installation",
+								line up box( n col(2), spacing(10),
+									icon box( "Error" ),
+									text box( "There was a problem with the package installation and at least one of the packages was not installed. Contact the Add-In publisher or run the installation in a Python script window to debug." )
+								),
+							),
+						),
+					)	 
+				),
+			)
+		)
+	)
+	
+);
+
+pythonStatusWin_expr = expr( 
+		
+	pythonCheck_WIN = new window( "Python Status",
+		<< show menu(0),
+		<< show toolbars(0),
+		text box( "Python Package Check", 
+			<< set font size( 14 ),
+			<< set font style( "Bold" ),
+			<< padding( 20 )
+		),
+		panel box( "",
+			
+			summary_TB = text box( "", 
+				<< set wrap( 500 ),
+				<< markup
+			),
+			spacer box( size( 0,10) ),
+			pythonPackage_PB = panel box( "Python Check",
+			
+				text box( "Click to select Python packages (Ctrl+click or Cmd+click for multiple packages), then click Install", << padding(10) ),
+				packageCheck_TABLE = table box( 
+					cb1 = col box("Status", {} ),
+					string col box( "Python Package", recommended, << set width( 125 ) ),
+					string col box( "", operator ),
+					string col box( "Recommended Version", recommended_version, << set width( 125 ) ),
+					string col box( "Installed Version", installed_version, << set width( 125 ) ),
+					string col box( "Comment", comment ),
+					<< set column group borders(0),
+					<< set selectable rows
+				)
+				
+			),
+			progress_PB = panel box( "Progress", 
+				progress_TABLE = table box( 
+					string col box( "Package", {}, << set width( 200 ) ),
+					string col box( "Status", {}, << set width ( 200 ) )
+				),
+				progress_TB = text box( "\!rPackages updated. Close and relaunch the Add-In.\!r", 
+					<< visibility( "Collapse" )
+				),
+				<< visibility( "Collapse" )
+			),
+			panel box( "Actions",
+				lub = line up box( spacing(10),
+					bb1 = button box( "Install",
+								
+						sel = packageCheck_TABLE << get selected rows;
+						if( n items( sel ) < 1, throw( "No packages selected." ) );
+					
+						wait(0);
+						
+						lub << delete;
+						bb3 << visibility( "Visible" );
+						installPackages_fxn();
+						if( pythonPackageCheck_NS:initial_launch == 1, 
+							write_check_file( check_file_path );
+						);
+					),
+					text box( "Install selected Python packages." ),
+					bb4 = button box( "Accept",
+						// add initialization marker
+						if( pythonPackageCheck_NS:initial_launch == 1, 
+							write_check_file( check_file_path );
+						);
+						new window( "Versions accepted", 
+							<< modal,
+							panel box( "Note",
+								text box( "Versions accepted. Please relaunch the Add-In to continue." )
+							)
+						);
+						pythonCheck_WIN << close window()
+					),
+					accept_TB = text box( "Accept version mismatches - this will not run again unless Python packages are missing." ),
+					bb2 = button box( "Cancel", pythonCheck_WIN << close window() ),
+					text box( "Cancel the initialization." ),
+				),
+				all_good_TB = text box(
+					"<b>Python check complete, please relaunch the Add-In</b>",
+					<< markup,
+					<< visibility( "Collapse")
+				),
+				bb3 = button box( "Close",
+					pythonCheck_WIN << close window,
+						<< visibility( "Collapse") 
+				)
+			)
+		)
+	);
+	
+	// status icons black magic
+	try( for( i = 1, i <= n items( rec_package ), i++,
+		eval( substitute( expr(	cb1 << append( status[i] ) ), expr( i ), i ) )
+	));
+	
+);
+
+
+//_____ Script Starts Here ____________________//
+
+isMac = host is( "Mac" );
+jmp_version_full = jmp version();
+jmp_version = num( words( jmp version(),"." )[1] );
+
+// Read the file into a single string
+req_file = "requirements.txt";
+check_file = "check.txt";
+
+
+// get text file content
+try( raw_text = load text file( req_file ),
+	throw( "requirements.txt not found" )
+);
+
+// req file path
+req_file_path = convert file path( req_file );
+if( !isMac, 
+	req_file_path = substr( req_file_path, 2 )
+);
+
+// check file path
+check_file_path = substitute( req_file_path, "requirements.txt", "check.txt" );
+
+parsed_reqs = parseRequirements_fxn( raw_text );
+pythonPackageCheck_NS:initial_launch = !file exists( check_file_path );
+
+// check if the designated packages and versions are installed
+// return an array with new values, "installed" and "version"
+
+reqs_JSON = asJSONexpr( parsed_reqs );
+python send( reqs_JSON );
+
+python submit("\[
+
+import jmp
+from jmputils import jpip
+
+import json
+from importlib.metadata import distribution, PackageNotFoundError
+from importlib.metadata import version, PackageNotFoundError
+
+def normalize_dist_name(name):
+    """
+    Basic PEP 503-style normalization without external packages.
+    """
+    return name.strip().lower().replace("_", "-")
+
+
+def version_to_tuple(version_text):
+    """
+    Convert a simple dotted version string to a tuple of integers.
+
+    Examples:
+        "1.0.2"  -> (1, 0, 2)
+        "2.4.3"  -> (2, 4, 3)
+        "0.25.0" -> (0, 25, 0)
+
+    Non-numeric suffixes are ignored:
+        "1.2.3rc1" -> (1, 2, 3)
+    """
+    parts = []
+    current = ""
+
+    for char in version_text:
+        if char.isdigit():
+            current += char
+        elif char == ".":
+            if current != "":
+                parts.append(int(current))
+                current = ""
+        else:
+            # Stop at first non-numeric / non-dot character
+            break
+
+    if current != "":
+        parts.append(int(current))
+
+    return tuple(parts)
+
+
+def pad_versions(left, right):
+    """
+    Pad version tuples so 1.2 compares correctly with 1.2.0.
+    """
+    max_len = max(len(left), len(right))
+
+    left = left + (0,) * (max_len - len(left))
+    right = right + (0,) * (max_len - len(right))
+
+    return left, right
+
+
+def compare_versions_simple(installed_version, operator, recommended_version):
+    """
+    Standard-library-only comparison for simple numeric package versions.
+
+    Supports:
+        ==
+        !=
+        >
+        >=
+        <
+        <=
+        ===
+
+    Does not fully support PEP 440 cases like:
+        ~=1.4
+        1.0rc1
+        2.0.dev0
+        1.0.post1
+    """
+    if not operator or not recommended_version:
+        return True
+
+    if operator in ["==", "==="]:
+        installed_tuple = version_to_tuple(installed_version)
+        recommended_tuple = version_to_tuple(recommended_version)
+
+        installed_tuple, recommended_tuple = pad_versions(
+            installed_tuple,
+            recommended_tuple
+        )
+
+        return installed_tuple == recommended_tuple
+
+    if operator == "!=":
+        installed_tuple = version_to_tuple(installed_version)
+        recommended_tuple = version_to_tuple(recommended_version)
+
+        installed_tuple, recommended_tuple = pad_versions(
+            installed_tuple,
+            recommended_tuple
+        )
+
+        return installed_tuple != recommended_tuple
+
+    installed_tuple = version_to_tuple(installed_version)
+    recommended_tuple = version_to_tuple(recommended_version)
+
+    installed_tuple, recommended_tuple = pad_versions(
+        installed_tuple,
+        recommended_tuple
+    )
+
+    if operator == ">=":
+        return installed_tuple >= recommended_tuple
+
+    if operator == "<=":
+        return installed_tuple <= recommended_tuple
+
+    if operator == ">":
+        return installed_tuple > recommended_tuple
+
+    if operator == "<":
+        return installed_tuple < recommended_tuple
+
+    # ~= is not implemented in this simple checker
+    return False
+
+
+def check_requirements_json(requirements_json):
+    reqs = json.loads(requirements_json)
+
+    for pkg_name, info in reqs.items():
+        operator = info.get("operator", "")
+        recommended_version = info.get("recommended_version", "")
+
+        # Normalize install/distribution name
+        dist_name = normalize_dist_name(pkg_name)
+
+        try:
+            dist = distribution(dist_name)
+            installed_version = dist.version
+
+            requirement_met = compare_versions_simple(
+                installed_version,
+                operator,
+                recommended_version
+            )
+
+            info["installed"] = "yes"
+            info["installed_version"] = installed_version
+            info["requirement_met"] = "yes" if requirement_met else "no"
+
+        except PackageNotFoundError:
+            info["installed"] = "no"
+            info["installed_version"] = ""
+            info["requirement_met"] = "no"
+
+    return json.dumps(reqs)
+	
+result_json = check_requirements_json(reqs_JSON)
+
+]\");
+
+reqs_JSON = python get( result_json );
+reqs_AA = parse json( reqs_JSON );
+
+rec_package = reqs_AA << get keys;
+
+recommended = {};
+recommended_version = {};
+operator = {};
+extras = {};
+installed= {};
+installed_version = {};
+meets_rec = {};
+
+status = {};
+comment = {};
+
+pythonPackageCheck_NS:installDependencies = 0;
+pythonPackageCheck_NS:versionMismatch = 0;
+
+// construct the table box display elements
+for( i = 1, i <= n items( rec_package ), i++,
+	
+	
+	// TODO: revise this section in next version, lists arent really needed
+	if( reqs_AA[rec_package[i]]["extras"] == "", 
+		insert into( recommended, rec_package[i] ),
+		insert into( recommended, rec_package[i] || "[" || reqs_AA[rec_package[i]]["extras"] || "]")
+	);
+	insert into( installed, reqs_AA[rec_package[i]]["installed"] );
+	insert into( installed_version, reqs_AA[rec_package[i]]["installed_version"] );
+	insert into( recommended_version, reqs_AA[rec_package[i]]["recommended_version"] );
+	insert into( operator, reqs_AA[rec_package[i]]["operator"] );
+	insert into( extras, reqs_AA[rec_package[i]]["extras"] );
+	insert into( meets_rec, reqs_AA[rec_package[i]]["requirement_met"]);
+	
+	// populate status and comments
+	if( 
+		// not installed
+		installed[i] == "no"
+	,
+		insert into( status, h list box( spacer box(), icon Box( "ErrorSmall" ), spacer box() ) );
+		insert into( comment, "missing dependency" );
+		pythonPackageCheck_NS:installDependencies+=1
+	,
+	
+		// installed, but doesn't meet recommended version (version mismatch)
+		installed[i] == "yes" & meets_rec[i] == "no"
+		//recommended_version[i] != installed_version[i] & installed[i] == "yes"
+	,
+		insert into( status, h list box( spacer box(), icon Box( "Warning" ), spacerbox() ) );
+		insert into( comment, "version mismatch" );
+		pythonPackageCheck_NS:versionMismatch+=1
+	,
+	
+		// all good
+		insert into( status, h list box( spacer box(), icon Box( "CheckCircle" ), spacer box() ) );
+		insert into( comment, "" )
+		
+	);
+	
+);
+
+// write the summary string and determine if it is necessary to launch the summary window
+summary_string = "";
+all_good = 0;
+
+if( 
+	jmp_version < 19,
+	summary_string = summary_string || "<b>Version 18 or lower note</b> \!rThe publisher is using a Python package checking utility optimized for JMP version 19 and higher. You can still install packages using this utility, but you may need to double check package compatibility\!r\!r";
+);
+
+if( 
+	pythonPackageCheck_NS:initial_launch == 1,
+	summary_string = summary_string || "<b>This Add-In requires the Python dependencies listed below</b>\!rThis check will only run the first time you launch the Add-In or if you are missing required dependencies.\!r\!r";
+);
+
+if(
+	pythonPackageCheck_NS:installDependencies > 0,
+	summary_string = summary_string || "<b>Missing Dependencies</b> \!rYou are missing required dependencies. Select the missing Python packages in the table below and click Install.\!r\!r";
+);
+
+if(
+	pythonPackageCheck_NS:versionMismatch > 0,
+	summary_string = summary_string || "<b>Version Mismatch</b> \!rAt least one Python dependency is installed, but differs from the recommended version.";
+);
+
+if(
+	pythonPackageCheck_NS:versionMismatch == 0 & pythonPackageCheck_NS:installDependencies == 0,
+	summary_string = summary_string || "All Python dependencies are installed and match recommended versions.";
+	all_good = 1;
+);
+
+if( pythonPackageCheck_NS:initial_launch == 1 | pythonPackageCheck_NS:installDependencies > 0,
+	pythonStatusWin_expr;
+	summary_TB << set text( summary_string );
+	
+	// everything is good, no need to have any buttons for installing
+	if( all_good,
+		lub << visibility( "Collapse" );
+		bb3 << visibility( "Visible" );
+		all_good_TB << visibility( "Visible" );
+		write_check_file( check_file_path );
+	);
+	
+	// no version mismatch, remove the button and text description
+	if( pythonPackageCheck_NS:versionMismatch == 0,
+		accept_TB << visibility( "Collapse" );
+		bb4 << visibility( "Collapse" )
+	);
+
+);
+
+

@@ -1,0 +1,341 @@
+//////////////////////////////////////////////////////////////////////////
+//	DOE Analyzer - llm_client.jsl
+//	Connecting to a model and sending one request.
+//
+//	Two routes, as in LLM Report Chat:
+//	1. provider "CustomGPT" (JMP-provided model): JSL New HTTP Request to
+//	   chat.jsl.jmp.com - session first, then one POST per prompt.
+//	   The endpoint takes ONE prompt string (no system prompt, ~8000 chars),
+//	   so the flattened compact prompt is used.
+//	2. all other providers: JMP's Python + a connector in connectors/,
+//	   called through py/doea_llm.py (key indirection, retries, normalization).
+//
+//	Every send returns an associative array: ok (1/0), text, error.
+//////////////////////////////////////////////////////////////////////////
+
+Names Default To Here( 1 );
+
+doea_NS:jmp_session_url = "https://chat.jsl.jmp.com/session/reportchat";
+doea_NS:jmp_query_url = "https://chat.jsl.jmp.com/extensions/reportchat/";
+doea_NS:jmp_max_chars = 7800;	// leaves room for the transport note added in jmp_query
+doea_NS:jmp_replace_quotes = 1;	// Report Chat strips double quotes before sending; we replace them with '
+doea_NS:max_tokens = 4000;
+doea_NS:timeout_s = 240;		// stop waiting for an answer after this many seconds
+doea_NS:jmp_python_ok = 1;		// JMP model via Python in the background; 0 after a network failure -> JSL route
+doea_NS:waiting = 0;
+doea_NS:cancel_requested = 0;
+
+//_____ JMP-provided model (CustomGPT) _____________________________________//
+
+doea_NS:http_post_json = Function( {url, body},
+	{Default Local},
+	header = Associative Array();
+	header["content-type"] = "application/json";
+	txt = "";
+	lg = Log Capture(
+		Try(
+			txt = New HTTP Request(
+				URL( url ),
+				Method( "POST" ),
+				Headers( header ),
+				JSON( body )
+			) << Send
+		)
+	);
+	reply = Associative Array();
+	If( Is String( txt ),
+		If( txt != "", Try( reply = Parse JSON( txt ) ) )
+	);
+	If( !Is Associative Array( reply ), reply = Associative Array() );
+	reply;
+);
+
+doea_NS:jmp_new_session = Function( {},
+	{Default Local},
+	body = Associative Array();
+	body["name"] = "submit_query";
+	reply = doea_NS:http_post_json( doea_NS:jmp_session_url, body );
+	out = Associative Array();
+	out["ok"] = 0;
+	out["error"] = "";
+	out["session_id"] = "";
+	If( Contains( reply, "status" ),
+		If( reply["status"] == "success",
+			Try(
+				out["session_id"] = reply["data"]["session_id"];
+				out["ok"] = 1;
+			)
+		,
+			Try( out["error"] = Char( reply["data"]["code"] ) || ": " || Char( reply["data"]["message"] ) )
+		)
+	,
+		out["error"] = "No answer from chat.jsl.jmp.com (check network / VPN)."
+	);
+	If( out["ok"] == 1 & !Is String( out["session_id"] ), out["session_id"] = Char( out["session_id"] ) );
+	If( out["ok"] == 1, doea_NS:jmp_session = out["session_id"] );
+	out;
+);
+
+doea_NS:jmp_prepare = Function( {prompt},
+	{Default Local},
+	p = prompt;
+	If( doea_NS:jmp_replace_quotes,
+		p = Substitute( p, "\!"", "'" );
+		p = p || "\!N(Quotes above are shown as ' for transport. Your reply must be standard JSON with double quotes.)";
+	);
+	If( Length( p ) > 8000, p = Left( p, 7999 ) );
+	p;
+);
+
+// blocking JSL route (fallback when Python cannot reach the server)
+doea_NS:jmp_query = Function( {prompt},
+	{Default Local},
+	out = Associative Array();
+	out["ok"] = 0;
+	out["text"] = "";
+	out["error"] = "";
+	If( doea_NS:jmp_session == "",
+		s = doea_NS:jmp_new_session();
+		If( s["ok"] != 1,
+			out["error"] = "Could not open a session with the JMP model. " || s["error"];
+			Return( out );
+		);
+	);
+	p = prompt;	// already prepared by doea_NS:jmp_prepare
+	body = Associative Array();
+	body["response_source"] = "default";
+	body["prompt"] = p;
+	reply = doea_NS:http_post_json( doea_NS:jmp_query_url || doea_NS:jmp_session, body );
+	txt = "";
+	Try( txt = reply["data"]["openai_response"] );
+	If( Is String( txt ),
+		If( Trim( txt ) != "",
+			out["ok"] = 1;
+			out["text"] = txt;
+		)
+	);
+	If( out["ok"] != 1,
+		msg = "";
+		Try( msg = Char( reply["data"]["message"] ) );
+		out["error"] = "The JMP model returned no answer" || If( msg != "", ": " || msg, ". A long answer can time out; try again." );
+		doea_NS:jmp_session = "";	// force a fresh session on the next try
+	);
+	out;
+);
+
+//_____ Python connector route _____________________________________________//
+
+//_____ Background requests with a live "waiting" display __________________//
+
+doea_NS:error_result = Function( {msg},
+	{Default Local},
+	r = Associative Array();
+	r["ok"] = 0;
+	r["text"] = "";
+	r["error"] = msg;
+	r;
+);
+
+doea_NS:set_wait_text = Function( {txt},
+	Try( doea_NS:thinking_TB << Set Text( txt ) )
+);
+
+// Start a Python job (doea_llm.start) and wait for it with Wait() pauses, so
+// JMP keeps repainting, the elapsed time is shown, and "Cancel waiting" works.
+doea_NS:run_async = Function( {kind, args, label},
+	{Default Local},
+	doea_kind = kind;
+	doea_args = As JSON Expr( args );
+	Python Send( doea_kind );
+	Python Send( doea_args );
+	job = doea_NS:py( "doea_llm.start(doea_kind, doea_args)" );
+	If( !Is String( job ), Return( doea_NS:error_result( "could not start the request (see log)" ) ) );
+	doea_NS:waiting = 1;
+	doea_NS:cancel_requested = 0;
+	Try( doea_NS:cancel_BB << Enable( 1 ) );
+	out = Empty();
+	i = 0;
+	doea_job = job;
+	Python Send( doea_job );
+	While( 1,
+		Wait( 0.15 );	// short pauses: the answer is picked up quickly and JMP stays responsive
+		r = doea_NS:py( "doea_llm.poll(doea_job)" );
+		If( doea_NS:py_failed( r ),
+			out = doea_NS:error_result( "internal error while waiting (see log)" );
+			Break();
+		);
+		If( r["done"] == 1,
+			out = r["result"];
+			Break();
+		);
+		If( doea_NS:cancel_requested | Is Empty( doea_NS:main_WIN ),
+			doea_NS:py( "doea_llm.cancel(doea_job)" );
+			out = doea_NS:error_result( "Cancelled - the answer was not used." );
+			out["cancelled"] = 1;
+			Break();
+		);
+		If( r["elapsed"] > doea_NS:timeout_s,
+			doea_NS:py( "doea_llm.cancel(doea_job)" );
+			out = doea_NS:error_result( "No answer after " || Char( doea_NS:timeout_s ) || " seconds - stopped waiting. Try again or choose another model." );
+			Break();
+		);
+		i++;
+		// update the text about twice per second (every 3rd poll)
+		If( Mod( i, 3 ) == 1,
+			doea_NS:set_wait_text( "Waiting for " || label || " " || Substr( "...", 1, 1 + Mod( Floor( i / 3 ), 3 ) ) || "   " || Char( r["elapsed"] ) || " s" )
+		);
+	);
+	doea_NS:waiting = 0;
+	Try( doea_NS:cancel_BB << Enable( 0 ) );
+	If( !Is Associative Array( out ), out = doea_NS:error_result( "empty result" ) );
+	out;
+);
+
+doea_NS:py_llm_call = Function( {messages_json, flat_prompt, sys},
+	{Default Local},
+	m = doea_NS:models[doea_NS:model];
+	a = Associative Array();
+	a["connector_dir"] = doea_NS:connector_dir_py;
+	a["connector_file"] = m["python_file"];
+	a["api_key"] = m["api_key"];
+	a["model"] = m["model"];
+	a["system"] = sys;
+	a["messages_json"] = messages_json;
+	a["flat_prompt"] = flat_prompt;
+	a["max_tokens"] = doea_NS:max_tokens;
+	a["json_mode"] = 1;
+	a["base_url"] = m["base_url"];
+	a["max_retries"] = 2;
+	doea_NS:run_async( "call", a, doea_NS:model );
+);
+
+doea_NS:jmp_send = Function( {flat_prompt},
+	{Default Local},
+	p = doea_NS:jmp_prepare( flat_prompt );
+	If( doea_NS:jmp_python_ok,
+		a = Associative Array();
+		a["session_url"] = doea_NS:jmp_session_url;
+		a["query_url"] = doea_NS:jmp_query_url;
+		a["session_id"] = doea_NS:jmp_session;
+		a["prompt"] = p;
+		a["timeout"] = doea_NS:timeout_s;
+		r = doea_NS:run_async( "jmp", a, "the JMP model" );
+		If( Contains( r, "transport_error" ),
+			If( r["transport_error"] == 1,
+				// Python could not reach the server (proxy / certificates): use JMP's own HTTP from now on
+				doea_NS:log( "JMP model via Python failed (" || r["error"] || ") - switching to JMP's HTTP (JMP waits without progress)" );
+				doea_NS:jmp_python_ok = 0;
+			,
+				If( r["ok"] == 1, doea_NS:jmp_session = r["session_id"], doea_NS:jmp_session = "" );
+				Return( r );
+			)
+		,
+			Return( r )	// cancelled / timeout
+		);
+	);
+	doea_NS:set_wait_text( "Waiting for the JMP model ... (JMP is busy until the answer arrives)" );
+	Wait( 0.1 );
+	doea_NS:jmp_query( p );
+);
+
+//_____ Public: send + test ________________________________________________//
+
+doea_NS:is_jmp_model = Function( {},
+	If( doea_NS:model == "", 0, doea_NS:models[doea_NS:model]["provider"] == "CustomGPT" )
+);
+
+doea_NS:llm_send = Function( {messages_json, flat_prompt, sys},
+	{Default Local},
+	If( doea_NS:is_jmp_model(),
+		doea_NS:jmp_send( flat_prompt ),
+		doea_NS:py_llm_call( messages_json, flat_prompt, sys )
+	);
+);
+
+// Select + test a model. Returns 1 when connected.
+doea_NS:connect = Function( {name},
+	{Default Local},
+	doea_NS:connected = 0;
+	doea_NS:model = "";
+	If( !Contains( doea_NS:models, name ), Return( 0 ) );
+	m = doea_NS:models[name];
+
+	// notice (same intent as Report Chat's disclosure window)
+	If( m["provider"] == "CustomGPT",
+		notice = "This option uses the JMP-provided model. Its use is governed by the JMP Additional Functionality Terms of Use and the JMP Generative AI Terms. It leverages third-party AI models under JMP's configuration.\!N\!NThis add-in uses the model through the LLM Report Chat endpoint for an internal demo; get approval before distributing.",
+		notice = "The analysis conversation is sent to the selected provider (" || m["provider"] || ", model " || If( m["model"] == "", "newest available", m["model"] ) || ") under your own account and its terms.\!N\!NExplanations depend on the model: a different model can explain the same JMP results differently. Think critically and verify the output against the JMP reports."
+	);
+	notice = notice || "\!N\!NWhat the model sees: the design definition (factor and response names, ranges, units, goals, model terms) and your answers. Results computed from your measured data, flagged runs or the whole data table are sent only after you agree to each separately. Use only a provider approved for this information; you are responsible for this choice.";
+	If( !doea_NS:confirm( "Connect a model", notice ), Return( 0 ) );
+
+	doea_NS:status_TB << Set Text( "connecting ..." );
+	doea_NS:status_TB << Text Color( "Black" );
+	Wait( 0.05 );
+
+	err = "";
+	ok = 0;
+	model_note = "";
+	If( m["provider"] == "CustomGPT",
+		doea_NS:model = name;
+		doea_NS:jmp_session = "";
+		s = doea_NS:jmp_new_session();
+		ok = s["ok"] == 1;
+		err = s["error"];
+	,
+		If( !doea_NS:ensure_package( m["python_pkg"], m["pkg_version"] ),
+			err = "Python package " || m["python_pkg"] || " is not available."
+		,
+			a = Associative Array();
+			a["connector_dir"] = doea_NS:connector_dir_py;
+			a["connector_file"] = m["python_file"];
+			a["api_key"] = m["api_key"];
+			a["model"] = m["model"];
+			a["base_url"] = m["base_url"];
+			r = doea_NS:run_async( "test", a, "the connection test" );
+			// company network with HTTPS inspection: offer the computer's certificate store, retry once
+			If( r["ok"] != 1 & Contains( r, "network" ),
+				If( r["network"] == "ssl",
+					If( doea_NS:offer_system_certificates(), r = doea_NS:run_async( "test", a, "the connection test" ) )
+				)
+			);
+			ok = r["ok"] == 1;
+			err = r["error"];
+			// automatic model choice (empty model column or a retired model):
+			// use the chosen model for this session and tell the user
+			If( ok & Contains( r, "model_note" ),
+				If( r["model_note"] != "",
+					m2 = doea_NS:models[name];
+					m2["model"] = r["model"];
+					doea_NS:models[name] = m2;
+					model_note = r["model_note"];
+					doea_NS:log( model_note );
+				)
+			);
+			If( !ok & Contains( r, "network" ),
+				If( r["network"] == "proxy",
+					err = err || "\!N\!NThis looks like a network or proxy problem. If your company uses a proxy, set the environment variable HTTPS_PROXY (for example http://proxy.company.com:8080) for your user and restart JMP."
+				)
+			);
+			doea_NS:set_wait_text( "" );
+		)
+	);
+
+	If( ok,
+		doea_NS:model = name;
+		doea_NS:connected = 1;
+		used = doea_NS:models[name]["model"];
+		doea_NS:status_TB << Set Text( If( m["provider"] == "CustomGPT" | used == "" | used == name, "connected", "connected: " || used ) );
+		doea_NS:status_TB << Text Color( "Green" );
+		doea_NS:sync_environment();
+		If( model_note != "",
+			doea_NS:chat_add( "system", model_note, "" );
+			doea_NS:refresh_view( 0 );
+		);
+	,
+		doea_NS:model = "";
+		doea_NS:status_TB << Set Text( "not connected" );
+		doea_NS:status_TB << Text Color( "Orange" );
+		doea_NS:warn( "Could not connect to " || name || ".\!N\!N" || Left( err, 800 ) );
+	);
+	ok;
+);

@@ -1,0 +1,171 @@
+//////////////////////////////////////////////////////////////////////////
+//				DOE Analyzer											//
+//				LLM-guided analysis of a designed experiment in JMP		//
+//				Version 0.1.0 - December 2026								//
+//////////////////////////////////////////////////////////////////////////
+/*
+Workflow (sibling of DOE Interviewer)
+- Pick a model (JMP-provided model, OpenAI, Anthropic, Gemini or a local
+  OpenAI-compatible server) and connect - same model table and connector
+  pattern as DOE Interviewer and LLM Report Chat.
+- Load a DOE table made by JMP. The add-in works on a hidden copy.
+- It walks the analysis path: context, data check, first fit, diagnose,
+  reduce, interpret, optimize, confirmation runs, next experiment.
+- JMP computes every statistic. Code checks the results with rules and
+  decides the next step; the LLM explains in the language of the process.
+
+Structure
+- doe_analyzer.jsl      entry point (this file)
+- pythonPackageCheck_1.0.jsl + requirements.txt   JMP's Python package checker
+- jsl/config.jsl        paths, Python bridge, model table
+- jsl/llm_client.jsl    JMP-provided model (HTTP) + Python connectors
+- jsl/session.jsl       analysis state, disclaimer, chat, sessions
+- jsl/ui_main.jsl       guide window
+- py/doea_core.py       state, view, chat rendering
+- py/doea_util.py       shared helpers
+- py/doea_llm.py        provider-neutral call, retries, env: keys
+- connectors/doea_*.py  one module per provider
+- prompts/              system prompts (editable text files)
+
+Reset during development:
+	Namespace( "doea_NS" ) << Delete;
+*/
+
+//##BEGIN BOOTSTRAP (shared with the standalone script - see build/build.py)
+Names Default To Here( 1 );
+
+Write( "\!N\!NDOE Analyzer: starting (JMP " || JMP Version() || ", " || If( Host Is( "Windows" ), "Windows", "Mac" ) || ")" );
+
+// JMP 19 is needed (built-in Python with Echo( 0 ), platforms of JMP 19)
+doea_major = 0;
+Try( doea_major = Num( Word( 1, Trim( JMP Version() ), "." ) ) );
+If( doea_major > 0 & doea_major < 19,
+	New Window( "DOE Analyzer",
+		<<Modal,
+		Text Box( "DOE Analyzer needs JMP 19 or JMP Pro 19. This is JMP " || JMP Version() || ".",
+			<<Set Wrap( 420 ) ),
+		H List Box( Button Box( "OK" ) )
+	);
+	Stop();
+);
+
+// one instance at a time
+If( Namespace Exists( "doea_NS" ),
+	If( Try( (doea_NS:main_WIN << Get Window Title) == "DOE Analyzer", 0 ),
+		Write( "\!NDOE Analyzer: already open - bringing the window to the front" );
+		doea_NS:main_WIN << Bring Window To Front;
+		Stop();
+	);
+	Namespace( "doea_NS" ) << Delete;
+);
+New Namespace( "doea_NS" );
+doea_NS:version = "0.1.0";
+doea_NS:connected = 0;
+doea_NS:model = "";
+doea_NS:jmp_session = "";
+doea_NS:busy = 0;
+doea_NS:started = 0;
+doea_NS:main_WIN = Empty();
+doea_NS:launch_script = "";
+doea_NS:summary_md = "";
+doea_NS:base = "";
+
+doea_NS:log = Function( {msg}, Write( "\!NDOE Analyzer: " || msg ) );
+
+// show startup errors instead of failing silently
+doea_NS:fail = Function( {step, err},
+	Write( "\!NDOE Analyzer: FAILED at '" || step || "': " || Char( err ) );
+	New Window( "DOE Analyzer - startup problem",
+		<<Modal,
+		Text Box( "DOE Analyzer could not start.\!N\!NStep: " || step || "\!NError: " || Char( err ) ||
+			"\!N\!NThe JMP log (View > Log on Windows, Window > Log on Mac) has all lines starting with 'DOE Analyzer:'.",
+			<<Set Wrap( 520 )
+		),
+		H List Box( Button Box( "OK" ) )
+	);
+	0;
+);
+doea_ok = 1;
+//##END BOOTSTRAP
+
+//##BEGIN PACKAGE CHECK (add-in only; the standalone script runs the same check on its own copy)
+// JMP's Python package checker (pythonPackageCheck_1.0.jsl, JMP template): reads
+// requirements.txt, shows the Python Status window and installs missing packages.
+// On the first launch, or while packages are missing, it stops here; the user
+// relaunches DOE Analyzer afterwards. check.txt marks a completed first check.
+doea_NS:log( "Python package check (requirements.txt)" );
+Try(
+	include( "pythonPackageCheck_1.0.jsl" ),
+	doea_ok = doea_NS:fail( "Python package check", exception_msg )
+);
+If( !doea_ok, Stop() );
+if( pythonPackageCheck_NS:installDependencies > 0 | pythonPackageCheck_NS:initial_launch > 0,
+	doea_NS:log( "Python Status window shown - relaunch DOE Analyzer when the packages are installed" );
+	stop()
+);
+//##END PACKAGE CHECK
+
+//##BEGIN LOAD MODULES (add-in only; the standalone script inlines the jsl modules instead)
+
+//_____ locate the add-in folder and load the modules _____________________//
+
+// 1st choice: the folder this script runs from (a GitHub checkout, or the add-in
+// folder when started from the Add-Ins menu). 2nd: the installed add-in.
+doea_NS:base = Convert File Path( Get Default Directory() );
+If( Right( doea_NS:base, 1 ) != "/", doea_NS:base = doea_NS:base || "/" );
+If( File Exists( doea_NS:base || "jsl/config.jsl" ),
+	doea_NS:log( "using the files next to this script" ),
+	doea_NS:log( "no jsl/ folder next to this script - using the installed add-in" );
+	doea_NS:base = "";
+	Try( doea_NS:base = Convert File Path( "$ADDIN_HOME(com.doeanalyzer)" ) );
+	If( doea_NS:base != "" & Right( doea_NS:base, 1 ) != "/", doea_NS:base = doea_NS:base || "/" );
+);
+doea_NS:log( "base folder: " || doea_NS:base );
+
+For Each( {doea_mod}, {"config", "llm_client", "session", "ui_main"},
+	If( doea_ok,
+		doea_NS:log( "loading jsl/" || doea_mod || ".jsl" );
+		If( !File Exists( doea_NS:base || "jsl/" || doea_mod || ".jsl" ),
+			doea_ok = doea_NS:fail( "loading jsl/" || doea_mod || ".jsl", "file not found in " || doea_NS:base ),
+			Try( Include( doea_NS:base || "jsl/" || doea_mod || ".jsl" ), doea_ok = doea_NS:fail( "loading jsl/" || doea_mod || ".jsl", exception_msg ) )
+		);
+	)
+);
+//##END LOAD MODULES
+
+//##BEGIN STARTUP (shared with the standalone script)
+
+//_____ start-up steps (each logged; errors are shown) ____________________//
+
+If( doea_ok,
+	doea_NS:log( "step 1/6: paths" );
+	Try( doea_NS:set_paths(), doea_ok = doea_NS:fail( "paths", exception_msg ) );
+);
+If( doea_ok,
+	doea_NS:log( "step 2/6: starting JMP's Python (the very first start can take a minute)" );
+	Try(
+		If( !doea_NS:init_python(), doea_ok = 0 ),
+		doea_ok = doea_NS:fail( "Python start", exception_msg )
+	);
+);
+If( doea_ok,
+	doea_NS:log( "step 3/6: settings folder" );
+	Try( doea_NS:set_config_dir(), doea_ok = doea_NS:fail( "settings folder", exception_msg ) );
+);
+If( doea_ok,
+	doea_NS:log( "step 4/6: model table" );
+	Try( doea_NS:load_models(), doea_ok = doea_NS:fail( "model table", exception_msg ) );
+);
+If( doea_ok,
+	doea_NS:log( "step 5/6: new analysis" );
+	Try( doea_NS:reset_analysis(), doea_ok = doea_NS:fail( "new analysis", exception_msg ) );
+);
+If( doea_ok,
+	doea_NS:log( "step 6/6: main window" );
+	Try( doea_NS:build_window(), doea_ok = doea_NS:fail( "main window", exception_msg ) );
+);
+If( doea_ok,
+	Try( doea_NS:show_disclaimer( 0 ), doea_NS:log( "disclaimer dialog failed: " || Char( exception_msg ) ) )
+);
+doea_NS:log( If( doea_ok, "ready", "stopped - see the message above" ) );
+//##END STARTUP
