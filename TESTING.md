@@ -4,6 +4,9 @@ A checklist for the owner and colleagues: what to click, what you should see.
 Nothing here can run in CI; every box needs JMP 19 or JMP Pro 19 (English
 menus first).
 
+The numbers in brackets are the pull requests that bring a feature. PRs #2
+to #5 were merged into each other's branches and reach `main` with PR #6.
+
 Report a problem with: what you clicked, a screenshot, and the lines starting
 with `DOE Analyzer:` from the JMP log (View > Log). For a failing start-up
 step, the dialog names the step.
@@ -16,7 +19,7 @@ step, the dialog names the step.
 - [ ] Install the `.jmpaddin` (double-click) or open the standalone `.jsl`
       and run it (Ctrl+R). Start from Add-Ins > DOE Analyzer.
 
-## 1. Start (PR #1)
+## 1. Start (#1)
 
 - [ ] First start: JMP's Python package check runs; if it installs packages
       it asks you to start again. Second start opens the window.
@@ -27,7 +30,7 @@ step, the dialog names the step.
 - [ ] Configure models... opens the model table; closing it reloads the list.
 - [ ] Help shows the user guide; About AI use shows the notice again.
 
-## 2. Load a DOE table (PR #3)
+## 2. Load a DOE table (#2, #3)
 
 Use a DOE table with results. No real data at hand: make a Custom Design in
 JMP and use Simulate Responses.
@@ -42,7 +45,7 @@ JMP and use Simulate Responses.
 - [ ] With a model connected, the chat greets you, describes the design in
       one sentence and asks the first question.
 
-## 3. Context and consent (PR #3, #6)
+## 3. Context and consent (#3, #7)
 
 - [ ] Answer 2 or 3 questions. Options appear as radio buttons or check
       boxes when the model offers them.
@@ -57,7 +60,7 @@ JMP and use Simulate Responses.
       Tick "The whole data table": Preview shows every row.
 - [ ] Load another table: the dialog is asked again for the new table.
 
-## 4. Data check (PR #3)
+## 4. Data check (#3, #9)
 
 - [ ] The model explains the findings in plain words and asks about flagged
       runs. It never types statistics as numbers it did not get from JMP
@@ -66,7 +69,7 @@ JMP and use Simulate Responses.
 - [ ] The Continue line says the next step arrives in a later version.
 - [ ] The "In JMP" lines under Analysis path show what to look at in JMP.
 
-## 5. Sessions, summary, Interviewer (PR #3, #4, #5)
+## 5. Sessions, summary, Interviewer (#3, #4, #5)
 
 - [ ] Summary shows design, context, checks, decisions and what was sent;
       Save as Markdown writes a file.
@@ -76,7 +79,7 @@ JMP and use Simulate Responses.
 - [ ] Export for DOE Interviewer...: saves a file; DOE Interviewer's
       Load session... opens it with the factors, responses and findings.
 
-## 6. Probe (tools/probe_jmp.jsl, version 2)
+## 6. Probe (tools/probe_jmp.jsl, version 2: #8)
 
 - [ ] Open a DOE table with results, click into it, open the probe and run
       it. It asks before it starts; your table is not changed.
