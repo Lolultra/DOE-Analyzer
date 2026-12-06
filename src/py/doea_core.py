@@ -79,6 +79,9 @@ def new_state():
         "proposals": [],
         "next_proposal_id": 1,
         "decisions": [],
+        "optimum": None,
+        "optimum_checks": [],
+        "confirmation": None,
         "consent": {"results": 0, "flagged_runs": 0, "data_table": 0, "table": "", "time": "", "model": ""},
         "settings": {"alpha": 0.05, "heredity": "strong"},
         "last_message": "",
@@ -220,6 +223,12 @@ def advance(state_json):
                 "state_json": _dump(st)}
     st["stage"] = nxt[0]
     st["ready"] = 0
+    if nxt[0] == "reduce":
+        _refresh_proposals(st)
+    elif STAGES.index(nxt[0]) > STAGES.index("reduce"):
+        if st.get("proposals"):
+            st["decisions"].append("Moved on with %d open proposal(s) not decided." % len(st["proposals"]))
+        st["proposals"] = []
     return {"ok": 1, "error": "", "state_json": _dump(st), "stage": nxt[0], "label": STAGE_LABELS[nxt[0]]}
 
 
@@ -298,7 +307,8 @@ def next_steps(state_json):
     import doea_next as N
     st = _load_state(state_json)
     checks = list(st.get("checks") or []) + list(st.get("fit_checks") or [])
-    return N.next_experiment(st.get("design"), _latest_facts(st), checks, (), is_pro(st), st["settings"]["alpha"])
+    return N.next_experiment(st.get("design"), _latest_facts(st), checks, st.get("optimum_checks") or [], is_pro(st),
+                             st["settings"]["alpha"])
 
 
 def export_interviewer_session(state_json):
@@ -308,6 +318,198 @@ def export_interviewer_session(state_json):
     if not st.get("design"):
         return ""
     return N.interviewer_session(st, next_steps(state_json) if st.get("facts") else [])
+
+
+# ---------------------------------------------------------------------------
+# fits and the later stages (JSL runs JMP; these functions hold the logic)
+# ---------------------------------------------------------------------------
+
+def fit_plan(state_json):
+    """Fit Model scripts still to run: one per group of responses whose model
+    changed (all responses before the first fit). JSL runs each script on the
+    hidden copy, reads the report and calls record_fit."""
+    import doea_model as M
+    st = _load_state(state_json)
+    todo = {r: m for r, m in (st.get("models") or {}).items() if m.get("needs_fit")}
+    plan = M.fit_scripts(todo, st.get("design")) if todo else []
+    return {"scripts": plan, "n": len(plan),
+            "verified": 1 if __import__("doea_design").FIT_SCRIPT_VERIFIED else 0}
+
+
+def _expected_sd(st, response):
+    iv = (st.get("context") or {}).get("interviewer") or {}
+    for r in iv.get("responses") or []:
+        if r.get("name") == response:
+            return _num(r.get("noise_sd"))
+    return None
+
+
+def _refresh_fit_checks(st):
+    import doea_checks as C
+    out = []
+    for f in _latest_facts(st):
+        out += C.fit_checks(f, st.get("design"), st["settings"], _expected_sd(st, f["response"]))
+    st["fit_checks"] = out
+
+
+def _refresh_proposals(st):
+    import doea_model as M
+    if STAGES.index(st["stage"]) < STAGES.index("reduce"):
+        st["proposals"] = []
+        return []
+    props, finals = M.propose(st["models"], _latest_facts(st), st.get("design"), st["settings"],
+                              st.get("next_proposal_id") or 1)
+    st["proposals"] = props
+    st["next_proposal_id"] = int(st.get("next_proposal_id") or 1) + len(props)
+    for r in finals:
+        st["models"][r]["final"] = 1
+    return finals
+
+
+def record_fit(state_json, responses_json, extraction_json, residuals_json="{}"):
+    """One fit was run for these responses and its report read (format: see
+    doea_facts). residuals_json: {response: [studentized residual per row]}
+    when JSL could save them on the hidden copy. -> new fact sheets, checks,
+    proposals."""
+    import doea_facts as F
+    st = _load_state(state_json)
+    responses = [r for r in loads(responses_json, []) if r in (st.get("models") or {})]
+    ext = loads(extraction_json, {})
+    if not responses:
+        return {"ok": 0, "error": "no known response in this fit", "state_json": _dump(st)}
+    if not ext.get("outlines"):
+        return {"ok": 0, "error": "the report could not be read", "state_json": _dump(st)}
+    start = int(st.get("fit_count") or 0) + 1
+    facts = F.build_facts(ext, start, {r: st["models"][r]["terms"] for r in responses}, st.get("design"))
+    resid = loads(residuals_json, {})
+    excluded = set((st.get("design") or {}).get("excluded_rows") or [])
+    notes = []
+    for f in facts:
+        vals = resid.get(f["response"]) or []
+        f["studentized"] = [{"row": i + 1, "value": _num(v)} for i, v in enumerate(vals)
+                            if _num(v) is not None and (i + 1) not in excluded]
+        if f["unmatched"]:
+            notes.append("%s: report rows not matched to model terms: %s" % (f["response"], ", ".join(f["unmatched"])))
+        missing = [k for k in ("summary_of_fit", "parameter_estimates") if k not in f["tables_found"]]
+        if missing:
+            notes.append("%s: report tables not found: %s" % (f["response"], ", ".join(missing)))
+        st["models"][f["response"]]["needs_fit"] = 0
+    st["facts"] = (st.get("facts") or []) + facts
+    st["fit_count"] = start + len(facts) - 1
+    _refresh_fit_checks(st)
+    finals = _refresh_proposals(st)
+    st["decisions"].append("Fit %s: %s." % (", ".join(f["id"] for f in facts), "; ".join(
+        "%s with %d terms" % (f["response"], len(f["terms"])) for f in facts)))
+    return {"ok": 1, "error": "", "state_json": _dump(st), "fit_ids": [f["id"] for f in facts],
+            "notes": notes, "finals": finals, "n_proposals": len(st["proposals"])}
+
+
+def report_notes(state_json, response):
+    """Short lines for the panel on a report window: what to look at in this
+    report, filled from JMP's numbers (no LLM)."""
+    from doea_util import fmt, fmt_p
+    st = _load_state(state_json)
+    f = next((x for x in reversed(st.get("facts") or []) if x["response"] == response), None)
+    if not f:
+        return []
+    alpha = st["settings"]["alpha"]
+    out = []
+    if f.get("rsq") is not None:
+        out.append("Summary of Fit: RSquare %s, RSquare Adj %s, RMSE %s (noise in %s units)."
+                   % (fmt(f["rsq"], 3), fmt(f.get("rsq_adj"), 3), fmt(f.get("rmse")), response))
+    if f.get("model_p") is not None:
+        out.append("Analysis of Variance: model p = %s - %s" % (fmt_p(f["model_p"]),
+                   "the factors explain more than noise." if f["model_p"] <= alpha else
+                   "no evidence that the factors matter in the tested ranges."))
+    if f.get("lof_p") is not None:
+        out.append("Lack Of Fit: p = %s - %s" % (fmt_p(f["lof_p"]), "the model misses something (curvature or an "
+                   "interaction)." if f["lof_p"] < alpha else "no sign that the model misses something."))
+    elif f.get("error_df"):
+        out.append("No Lack Of Fit test: the design has no replicated runs.")
+    act = [t["term"] for t in f["terms"] if t.get("p") is not None and t["p"] <= alpha]
+    ina = [t["term"] for t in f["terms"] if t.get("p") is not None and t["p"] > alpha]
+    if act:
+        out.append("Active at p <= %s: %s." % (alpha, ", ".join(act)))
+    if ina:
+        out.append("Not active: %s." % ", ".join(ina))
+    big = [x["row"] for x in f.get("studentized") or [] if x.get("value") is not None and abs(x["value"]) > 3]
+    if big:
+        out.append("Check rows %s: studentized residuals beyond 3." % ", ".join(str(r) for r in big))
+    return out
+
+
+# "Do it in JMP": app-written steps per stage (English menu names)
+JMP_STEPS = {
+    "check": ["Look through the table: missing results, typing errors, runs made at other settings.",
+              "Rows > Row Selection to find rows; Rows > Exclude/Unexclude to leave a run out (and say why)."],
+    "fit": ["In the DOE table, find the Model script in the Table panel (top left) and click its green triangle.",
+            "The Fit Model window opens with the planned effects: click Run."],
+    "diagnose": ["In the report, look at Actual by Predicted: points close to the line, no pattern.",
+                 "Red triangle > Row Diagnostics > Plot Residual by Predicted, and Plot Residual by Row (run order).",
+                 "Lack Of Fit (if shown): a small p-value means the model misses something.",
+                 "Red triangle > Row Diagnostics > Durbin-Watson Test for a trend over the run order."],
+    "reduce": ["In the report's Effect Summary, select the effect with the largest p-value that no other effect "
+               "contains, then click Remove. JMP refits at once.",
+               "Repeat until the remaining effects are active or needed for heredity."],
+    "interpret": ["Red triangle > Factor Profiling > Profiler shows how each factor moves the response.",
+                  "Drag the red lines: the curves of one factor change with the setting of another when they interact.",
+                  "Parameter Estimates: the sign shows the direction of an effect."],
+    "optimize": ["Prediction Profiler red triangle > Optimization and Desirability > Desirability Functions.",
+                 "Then Optimization and Desirability > Maximize Desirability.",
+                 "Factor Settings > Remember Settings keeps the result in the report."],
+    "confirm": ["Run the process at the remembered settings, 3 times or more, spread over the usual conditions.",
+                "Compare each result with the prediction interval at these settings."],
+    "next": ["DOE > Augment Design on this table adds runs to the existing ones.",
+             "Or plan a new design with DOE Interviewer: Export for DOE Interviewer... carries what was learned."],
+}
+
+
+def jmp_steps(state_json):
+    st = _load_state(state_json)
+    return JMP_STEPS.get(st["stage"], [])
+
+
+# what the model is asked to do when a stage starts
+STAGE_START = {
+    "check": "We are at the data check. Explain the findings in data_check briefly and ask about the runs they flag.",
+    "fit": "The first fit is done. Summarize in a few sentences how well the model fits and which terms look "
+           "active, using fact references. No model changes yet.",
+    "diagnose": "Explain the findings in fit_checks: lack of fit, residuals, error degrees of freedom, outliers. "
+                "Say how much they weaken the conclusions.",
+    "reduce": "Explain the open proposals (cards) and why removing an inactive term helps; the user decides.",
+    "interpret": "Interpret the final models in the language of the process: active effects, direction and size "
+                 "(effect references), interactions, curvature, practical against statistical significance. "
+                 "List your claims.",
+    "optimize": "Explain the best settings found by JMP's Profiler and the findings about them.",
+    "confirm": "Explain the confirmation plan and how the results will be judged.",
+    "next": "Explain the recommended next experiment and why.",
+}
+
+
+def stage_start(state_json):
+    st = _load_state(state_json)
+    return STAGE_START.get(st["stage"], "Continue with this stage.")
+
+
+def record_optimum(state_json, optimum_json):
+    """Best settings from JMP's Profiler -> checks (edge, desirability, intervals)."""
+    import doea_next as N
+    st = _load_state(state_json)
+    opt = loads(optimum_json, {})
+    st["optimum"] = opt
+    st["optimum_checks"] = N.optimum_checks(opt, st.get("design"))
+    return {"ok": 1, "state_json": _dump(st), "n_findings": len(st["optimum_checks"])}
+
+
+def record_confirmation(state_json, results_json, n_runs=3):
+    import doea_next as N
+    st = _load_state(state_json)
+    plan = N.confirmation_plan(st.get("optimum") or {}, n_runs)
+    res = N.check_confirmation(loads(results_json, {}), plan["expect"])
+    st["confirmation"] = {"plan": plan, "results": res}
+    for x in res:
+        st["decisions"].append("Confirmation: " + x["text"])
+    return {"ok": 1, "state_json": _dump(st), "results": [x["text"] for x in res]}
 
 
 # ---------------------------------------------------------------------------
@@ -366,6 +568,11 @@ def build_payload(state_json):
         if latest:
             p["fits"] = F.for_model(latest, st["settings"]["alpha"])
             p["fit_checks"] = [{"level": x["level"], "text": x["text"]} for x in st.get("fit_checks") or []]
+        if st.get("optimum"):
+            p["optimum"] = st["optimum"]
+            p["optimum_checks"] = [{"level": x["level"], "text": x["text"]} for x in st.get("optimum_checks") or []]
+        if st.get("confirmation"):
+            p["confirmation"] = [x["text"] for x in st["confirmation"].get("results") or []]
         if st.get("proposals"):
             p["open_proposals"] = [{"id": x["id"], "title": x["title"], "detail": x["detail"]} for x in st["proposals"]]
         if c.get("data_table"):
@@ -617,7 +824,7 @@ def view(state_json):
     idx = STAGES.index(stage)
     q = st.get("last_question") or {}
     d = st.get("design") or {}
-    checks = list(st.get("checks") or []) + list(st.get("fit_checks") or [])
+    checks = list(st.get("checks") or []) + list(st.get("fit_checks") or []) + list(st.get("optimum_checks") or [])
     conf, why = C.confidence(checks) if d else ("", "")
     nxt = _NEXT.get(stage)
     v = {
@@ -652,6 +859,7 @@ def view(state_json):
         "data_notice": DATA_NOTICE,
         "model_name": _s((st.get("environment") or {}).get("model_name")),
         "has_table": 1 if d else 0,
+        "jmp_steps": JMP_STEPS.get(stage, []),
     }
     return jsl_safe(v)
 
@@ -704,7 +912,7 @@ _SECTION_KEYS = {
     "table": ["table", "design_summary", "design_lines", "consent_text"],
     "checks": ["check_levels", "check_texts", "confidence", "confidence_reason"],
     "proposals": ["proposals"],
-    "actions": ["continue_label", "can_continue", "ready", "has_table"],
+    "actions": ["continue_label", "can_continue", "ready", "has_table", "jmp_steps"],
 }
 
 
@@ -763,6 +971,30 @@ def summary_markdown(state_json):
         for r, m in st["models"].items():
             out.append("- %s: %s (%s)" % (r, ", ".join(t["label"] for t in m["terms"]), m.get("source", "")))
         out.append("")
+    latest = _latest_facts(st)
+    if latest:
+        from doea_util import fmt, fmt_p
+        alpha = st["settings"]["alpha"]
+        out += ["## Fits (computed by JMP)", ""]
+        for f in latest:
+            act = [t["term"] for t in f["terms"] if t.get("p") is not None and t["p"] <= alpha]
+            out.append("- %s (%s): RSquare %s, RSquare Adj %s, RMSE %s%s; active at p <= %s: %s" % (
+                f["response"], f["id"], fmt(f.get("rsq"), 3), fmt(f.get("rsq_adj"), 3), fmt(f.get("rmse")),
+                ", lack of fit p = " + fmt_p(f["lof_p"]) if f.get("lof_p") is not None else "", alpha,
+                ", ".join(act) or "none"))
+        out.append("")
+    if st.get("optimum"):
+        from doea_util import fmt
+        o = st["optimum"]
+        out += ["## Best settings (JMP Profiler)", ""]
+        out += ["- %s = %s" % (k, fmt(v) if isinstance(v, (int, float)) else v) for k, v in (o.get("settings") or {}).items()]
+        for r, pr in (o.get("predictions") or {}).items():
+            out.append("- predicted %s: %s (interval %s to %s)" % (r, fmt(pr.get("value")), fmt(pr.get("lower")),
+                                                                  fmt(pr.get("upper"))))
+        out.append("")
+    if latest:
+        out += ["## Next experiment (rule-based)", ""] + ["- **%s**: %s %s" % (x["title"], x["why"], x["how"])
+                                                          for x in next_steps(_dump(st))] + [""]
     if st.get("decisions"):
         out += ["## Decisions", ""] + ["- " + x for x in st["decisions"]] + [""]
     out += ["## AI use", "", AI_DISCLAIMER, "", "**What the model sees:** " + DATA_NOTICE, "",

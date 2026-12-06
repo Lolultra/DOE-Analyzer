@@ -1,6 +1,25 @@
 # Changelog
 
 ## Unreleased
+- Fit stages in the core, ready for the JMP side once the probe output is in
+  (the window still stops after the data check):
+  - fit_plan: the Fit Model scripts still to run (one launch per group of
+    responses with the same model; after an accepted change only that
+    response).
+  - record_fit: report tables -> fact sheets F1, F2, ...; rule checks; with
+    saved studentized residuals, outlier rows; cards from the reduce step on,
+    with fresh ids after each refit; notes when report rows or tables are
+    not matched.
+  - report_notes: short lines for the panel on a report window, from JMP's
+    numbers only.
+  - record_optimum / record_confirmation: best settings from the Profiler
+    and confirmation results, checked by rules and sent to the model under
+    the results consent.
+  - Entering the reduce step computes the cards; moving on with open cards
+    is logged.
+- "In JMP" steps for every stage in the Analysis path panel (English menu
+  names), and the stage prompts now come from the Python core.
+- Summary: fits (computed by JMP), best settings, rule-based next experiment.
 - tools/probe_jmp.jsl version 2: after the first fit it also tries, on the
   hidden copy, the Profiler with desirability (Maximize Desirability,
   Remember Settings, the profiler's script with the optimum), saved
