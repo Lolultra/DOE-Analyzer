@@ -62,14 +62,21 @@ def new_state():
         "app": APP,
         "stage": "load",
         "turn": 0,
+        "context_turns": 0,
+        "ready": 0,
         "table": "",
         "design": None,
+        "data": {},              # measured values: local only, sent to the model only with consent
+        "stats": {},
         "context": {"goal": "", "notes": [], "important_response": "", "smallest_effect": "",
                     "run_notes": [], "interviewer": None},
         "checks": [],
         "models": {},
-        "fits": [],
+        "facts": [],
+        "fit_checks": [],
+        "fit_count": 0,
         "proposals": [],
+        "next_proposal_id": 1,
         "decisions": [],
         "consent": {"results": 0, "flagged_runs": 0, "data_table": 0, "table": "", "time": "", "model": ""},
         "settings": {"alpha": 0.05, "heredity": "strong"},
@@ -114,14 +121,394 @@ def is_pro(st):
 
 
 # ---------------------------------------------------------------------------
+# analysis flow: load a table, stages, consent, model decisions
+# ---------------------------------------------------------------------------
+
+def load_table(state_json, info_json):
+    """Read the DOE table description from JSL. On success the analysis
+    restarts on this table: design, data checks and the planned models."""
+    import doea_design as D
+    import doea_checks as C
+    import doea_model as M
+    st = _load_state(state_json)
+    r = D.read_design(info_json)
+    if not r["ok"]:
+        return {"ok": 0, "error": r["error"], "state_json": _dump(st)}
+    design = r["design"]
+    keep_env = st["environment"]
+    keep_ctx = st["context"] if st.get("table") == design["table"] else None
+    st = json.loads(new_state())
+    st["environment"] = keep_env
+    if keep_ctx:
+        st["context"] = keep_ctx
+    st["table"] = design["table"]
+    st["design"] = design
+    st["data"] = r["data"]
+    dc = C.data_checks(design, r["data"], st["settings"])
+    st["checks"] = dc["checks"]
+    st["stats"] = dc["stats"]
+    st["models"] = M.initial_models(design)
+    st["stage"] = "context"
+    return {"ok": 1, "error": "", "state_json": _dump(st), "summary": D.design_summary(design),
+            "n_errors": sum(1 for c in dc["checks"] if c["level"] == "error"),
+            "notes": design.get("notes") or []}
+
+
+def hidden_copy_script(state_json, table_script):
+    import doea_design as D
+    st = _load_state(state_json)
+    return D.hidden_copy_script(table_script, (st.get("table") or "DOE table") + " (DOE Analyzer copy)")
+
+
+def needs_consent(state_json):
+    """1 when the next stage would send results computed from measured data
+    and the user has not agreed yet for this table."""
+    st = _load_state(state_json)
+    c = st["consent"]
+    return 1 if (STAGES.index(st["stage"]) >= STAGES.index("context") and
+                 not (c.get("results") and c.get("table") == st.get("table"))) else 0
+
+
+def set_consent(state_json, results, flagged_runs, data_table, model_name, when):
+    st = _load_state(state_json)
+    st["consent"] = {"results": 1 if int(results or 0) else 0,
+                     "flagged_runs": 1 if int(flagged_runs or 0) and int(results or 0) else 0,
+                     "data_table": 1 if int(data_table or 0) and int(results or 0) else 0,
+                     "table": st.get("table") or "", "time": _s(when), "model": _s(model_name)}
+    what = ["results computed by JMP"] if st["consent"]["results"] else []
+    if st["consent"]["flagged_runs"]:
+        what.append("values of flagged runs")
+    if st["consent"]["data_table"]:
+        what.append("the whole data table")
+    st["decisions"].append("Data sent to the model for table '%s': %s." % (st["consent"]["table"],
+                           ", ".join(what) if what else "design definition and answers only"))
+    return _dump(st)
+
+
+# next stage the guide offers, and what the button says
+_NEXT = {
+    "context": ("check", "Continue to the data check"),
+    "check": ("fit", "Continue to the first fit"),
+    "fit": ("diagnose", "Continue to the diagnosis"),
+    "diagnose": ("reduce", "Continue to model reduction"),
+    "reduce": ("interpret", "Continue to the interpretation"),
+    "interpret": ("optimize", "Continue to optimization"),
+    "optimize": ("confirm", "Continue to confirmation runs"),
+    "confirm": ("next", "Continue to the next experiment"),
+}
+
+# stages the add-in can run in this version (the fit runner follows once the
+# probe has verified the JSL it needs)
+AVAILABLE = {"load", "context", "check"}
+
+
+def advance(state_json):
+    """Move to the next stage if this version supports it."""
+    st = _load_state(state_json)
+    nxt = _NEXT.get(st["stage"])
+    if not nxt:
+        return {"ok": 0, "error": "This is the last stage.", "state_json": _dump(st)}
+    if nxt[0] not in AVAILABLE:
+        return {"ok": 0, "error": "The stage '%s' arrives in a later version of DOE Analyzer. This version reads "
+                                  "the table, gathers the context and explains the data check." % STAGE_LABELS[nxt[0]],
+                "state_json": _dump(st)}
+    st["stage"] = nxt[0]
+    st["ready"] = 0
+    return {"ok": 1, "error": "", "state_json": _dump(st), "stage": nxt[0], "label": STAGE_LABELS[nxt[0]]}
+
+
+def apply_proposal(state_json, pid, action):
+    import doea_model as M
+    st = _load_state(state_json)
+    p = next((x for x in st["proposals"] if x["id"] == pid), None)
+    if p is None:
+        return {"ok": 0, "error": "proposal not found", "state_json": _dump(st)}
+    st["models"], text = M.apply_decision(st["models"], p, "accept" if action == "accept" else "reject")
+    st["proposals"] = [x for x in st["proposals"] if x["id"] != pid]
+    if text:
+        st["decisions"].append(text)
+    return {"ok": 1, "error": "", "state_json": _dump(st), "text": text}
+
+
+# ---------------------------------------------------------------------------
+# what the model sees (the ONE place that decides; keep DATA_NOTICE in line)
+# ---------------------------------------------------------------------------
+
+def _flagged_rows(st):
+    rows = set()
+    for c in st.get("checks") or []:
+        if c["code"] in ("factor_out_of_range", "response_missing", "unusual_value", "mixture_sum", "factor_missing"):
+            rows.update(c.get("rows") or [])
+    for c in st.get("fit_checks") or []:
+        if c["code"] == "outlier":
+            rows.update(c.get("rows") or [])
+    return sorted(rows)
+
+
+def _row_values(st, rows):
+    d = st.get("design") or {}
+    cols = [f["name"] for f in d.get("factors") or []] + [r["name"] for r in d.get("responses") or []]
+    data = st.get("data") or {}
+    out = []
+    for i in rows:
+        rec = {"row": i}
+        for c in cols:
+            v = (data.get(c) or [])
+            rec[c] = v[i - 1] if i - 1 < len(v) else None
+        out.append(rec)
+    return out
+
+
+def build_payload(state_json):
+    """The analysis section of every request: design definition and context
+    always; JMP results and check findings after consent; values of flagged
+    runs and the whole table only with their own consent."""
+    import doea_design as D
+    import doea_facts as F
+    st = _load_state(state_json)
+    c = st["consent"]
+    ok = c.get("results") and c.get("table") == st.get("table")
+    p = {
+        "stage": st["stage"],
+        "stage_label": STAGE_LABELS[st["stage"]],
+        "jmp": ("JMP Pro " if is_pro(st) else "JMP ") + _s(st["environment"].get("jmp_version")),
+        "alpha": st["settings"]["alpha"],
+        "design": D.public_design(st.get("design")) if st.get("design") else None,
+        "context": {k: v for k, v in st["context"].items() if v not in ("", [], None)},
+        "current_models": {r: [t["label"] for t in m["terms"]] for r, m in (st.get("models") or {}).items()},
+        "decisions": st["decisions"][-12:],
+    }
+    withheld = []
+    if ok:
+        p["data_check"] = [{"level": x["level"], "text": x["text"], "rows": x["rows"]} for x in st["checks"]]
+        p["data_check_stats"] = st.get("stats") or {}
+        latest = _latest_facts(st)
+        if latest:
+            p["fits"] = F.for_model(latest, st["settings"]["alpha"])
+            p["fit_checks"] = [{"level": x["level"], "text": x["text"]} for x in st.get("fit_checks") or []]
+        if st.get("proposals"):
+            p["open_proposals"] = [{"id": x["id"], "title": x["title"], "detail": x["detail"]} for x in st["proposals"]]
+        if c.get("data_table"):
+            n = int((st.get("design") or {}).get("n_rows") or 0)
+            p["data_table"] = _row_values(st, list(range(1, n + 1)))
+        elif c.get("flagged_runs"):
+            rows = _flagged_rows(st)
+            if rows:
+                p["flagged_runs"] = _row_values(st, rows)
+        else:
+            withheld.append("measured values (no consent)")
+    else:
+        if st.get("checks"):
+            p["data_check"] = "%d findings, not sent: no consent for results yet" % len(st["checks"])
+        withheld.append("results computed from measured data (no consent yet)")
+    p["not_sent"] = withheld
+    return p
+
+
+def _latest_facts(st):
+    latest = {}
+    for f in st.get("facts") or []:
+        latest[f["response"]] = f
+    return list(latest.values())
+
+
+def preview(state_json):
+    """Exactly what the next request carries about the analysis (pretty JSON)."""
+    return json.dumps(build_payload(state_json), ensure_ascii=False, indent=1)
+
+
+def _payload_text(st_json, compact):
+    pl = build_payload(st_json)
+    if compact:
+        return json.dumps(pl, ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(pl, ensure_ascii=False, indent=1)
+
+
+def build_request(state_json, history_json, user_text, system_text, compact=0, max_chars=0, keep_turns=6):
+    """Messages for chat APIs and one flattened prompt (JMP-provided model).
+    max_chars > 0 drops history first, then cuts the prompt."""
+    compact = bool(int(compact or 0))
+    max_chars = int(max_chars or 0)
+    keep_turns = int(keep_turns or 0)
+    history = loads(history_json, [])
+    user_msg = "[ANALYSIS]\n" + _payload_text(state_json, compact) + "\n[USER]\n" + (_s(user_text) or "(no answer)")
+    hist = history[-2 * keep_turns:] if keep_turns else []
+    while hist and hist[0].get("role") != "user":
+        hist = hist[1:]
+    messages = [{"role": m["role"], "content": m["content"]} for m in hist]
+    messages.append({"role": "user", "content": user_msg})
+
+    def flat(hist_part):
+        lines = ["[INSTRUCTIONS]", system_text]
+        for m in hist_part:
+            tag = "[PRIOR PROMPT]" if m["role"] == "user" else "[PRIOR RESPONSE]"
+            content = m["content"]
+            if m["role"] == "user" and "[USER]" in content:
+                content = content.split("[USER]", 1)[1].strip()   # old analysis sections are obsolete
+            lines.append(tag + " " + content)
+        lines.append("[CURRENT]")
+        lines.append(user_msg)
+        lines.append("Reply with the JSON object only.")
+        return "\n".join(lines)
+
+    flat_prompt = flat(hist)
+    truncated = 0
+    if max_chars:
+        while len(flat_prompt) > max_chars and hist:
+            hist = hist[2:]
+            flat_prompt = flat(hist)
+        if len(flat_prompt) > max_chars:
+            truncated = 1
+            flat_prompt = flat_prompt[:max_chars]
+    return {"messages_json": dumps(messages), "flat_prompt": flat_prompt, "user_message": user_msg,
+            "n_chars": len(flat_prompt), "truncated": truncated}
+
+
+def build_repair_request(messages_json, system_text, bad_reply, repair_template, errors_json, max_chars=0):
+    errors = loads(errors_json, [])
+    bad = _s(bad_reply)
+    errs = "\n".join("- " + _s(e) for e in errors)
+    repair_msg = repair_template.replace("{{ERRORS}}", errs).replace("{{BAD_REPLY}}", bad[:2500])
+    msgs = loads(messages_json, [])
+    msgs.append({"role": "assistant", "content": bad[:3000] or "(empty)"})
+    msgs.append({"role": "user", "content": repair_msg})
+    flat = "[INSTRUCTIONS]\n" + system_text + "\n[CURRENT]\n" + repair_msg + "\nReply with the JSON object only."
+    max_chars = int(max_chars or 0)
+    if max_chars and len(flat) > max_chars:
+        flat = flat[:max_chars]
+    return {"messages_json": dumps(msgs), "flat_prompt": flat}
+
+
+def add_history(history_json, user_message, assistant_text, keep_turns=12):
+    h = loads(history_json, [])
+    h.append({"role": "user", "content": user_message})
+    h.append({"role": "assistant", "content": assistant_text})
+    return dumps(h[-2 * int(keep_turns):])
+
+
+# ---------------------------------------------------------------------------
+# the model's reply (one JSON envelope per turn)
+# ---------------------------------------------------------------------------
+
+ANSWER_TYPES = ["free_text", "single_choice", "multi_choice", "number", "confirm"]
+CONTEXT_FIELDS = ["goal", "important_response", "smallest_effect"]
+
+
+def validate_envelope(obj):
+    """-> (clean envelope, fatal errors, warnings)."""
+    fatal, warn = [], []
+    if not isinstance(obj, dict):
+        return None, ["the reply is not a JSON object"], []
+    msg = obj.get("message")
+    if not isinstance(msg, str) or not msg.strip():
+        fatal.append("'message' (text) is required")
+    env = {"message": _s(msg), "question": None, "context_update": {}, "claims": [], "settings": [],
+           "ready": 1 if obj.get("ready") in (True, 1, "true") else 0}
+    q = obj.get("question")
+    if isinstance(q, dict) and _s(q.get("text")):
+        at = _enum(q.get("answer_type"), ANSWER_TYPES, "free_text")
+        opts = [_s(o) for o in (q.get("options") or []) if _s(o)] if isinstance(q.get("options"), list) else []
+        if at in ("single_choice", "multi_choice") and not opts:
+            at = "free_text"
+        env["question"] = {"text": _s(q.get("text")), "answer_type": at, "options": opts[:8]}
+    elif isinstance(q, str) and q.strip():
+        env["question"] = {"text": q.strip(), "answer_type": "free_text", "options": []}
+    cu = obj.get("context_update")
+    if isinstance(cu, dict):
+        for k in CONTEXT_FIELDS:
+            if _s(cu.get(k)):
+                env["context_update"][k] = _s(cu[k])
+        for k in ("run_notes", "notes"):
+            v = cu.get(k)
+            if isinstance(v, list):
+                env["context_update"][k] = [_s(x) for x in v if _s(x)][:10]
+            elif _s(v):
+                env["context_update"][k] = [_s(v)]
+    elif cu is not None:
+        warn.append("context_update ignored (not an object)")
+    for key in ("claims", "settings"):
+        v = obj.get(key)
+        if isinstance(v, list):
+            env[key] = [x for x in v if isinstance(x, dict)]
+        elif v is not None:
+            warn.append("%s ignored (not a list)" % key)
+    return env, fatal, warn
+
+
+def _allowed_numbers(st):
+    import doea_grounding as G
+    extra = [st["settings"]["alpha"]]
+    txt = " ".join([_s(v) for v in st["context"].values() if isinstance(v, str)] +
+                   [_s(x) for k in ("notes", "run_notes") for x in st["context"].get(k) or []])
+    extra += [x for x in (_num(t) for t in re.findall(r"[-+]?\d*\.\d+|\d+", txt)) if x is not None]
+    return G.design_numbers(st.get("design"), extra)
+
+
+def process_reply(state_json, reply_text, user_text=""):
+    """Validate and apply one reply. Fatal problems -> ok 0 + errors (the app
+    asks the model to repair its reply, up to 2 times)."""
+    import doea_facts as F
+    import doea_grounding as G
+    from doea_util import extract_json
+    st = _load_state(state_json)
+    obj, err = extract_json(reply_text)
+    if obj is None:
+        return {"ok": 0, "errors": [err], "errors_json": dumps([err]), "warnings": []}
+    env, fatal, warn = validate_envelope(obj)
+    if fatal:
+        return {"ok": 0, "errors": fatal, "errors_json": dumps(fatal), "warnings": warn}
+    facts = _latest_facts(st)
+    idx = F.index(facts)
+    text, unknown = G.render(env["message"], idx)
+    if unknown:
+        fatal.append("unknown fact references: " + ", ".join(sorted(set(unknown))) +
+                     ". Use only ids from the fits in [ANALYSIS].")
+    allowed = _allowed_numbers(st) + [x for x in (_num(t) for t in re.findall(r"[-+]?\d*\.\d+", _s(user_text)))
+                                      if x is not None]
+    stray = G.stray_numbers(env["message"], idx, allowed)
+    if stray:
+        fatal.append("numbers typed into the message that are not JMP results: %s. Write a fact reference "
+                     "such as {F1.rsq} instead, or leave the number out." % ", ".join(stray[:6]))
+    fatal += G.check_claims(env["claims"], facts, st["settings"]["alpha"])
+    if fatal:
+        return {"ok": 0, "errors": fatal, "errors_json": dumps(fatal), "warnings": warn}
+    notes = G.check_settings(env["settings"], st.get("design"))
+    ctx = st["context"]
+    for k, v in env["context_update"].items():
+        if isinstance(v, list):
+            for x in v:
+                if x not in ctx.setdefault(k, []):
+                    ctx[k].append(x)
+        else:
+            ctx[k] = v
+    st["last_message"] = text
+    st["last_question"] = env["question"] or {"text": "", "answer_type": "free_text", "options": []}
+    st["turn"] = int(st.get("turn") or 0) + 1
+    if st["stage"] == "context":
+        st["context_turns"] = int(st.get("context_turns") or 0) + 1
+    st["ready"] = env["ready"]
+    clean = dumps({k: v for k, v in obj.items()})
+    return {"ok": 1, "errors": [], "errors_json": "[]", "warnings": warn, "notes": notes,
+            "state_json": _dump(st), "clean_reply": clean, "message": text,
+            "question_text": st["last_question"]["text"]}
+
+
+# ---------------------------------------------------------------------------
 # view model for JSL (strings / ints only)
 # ---------------------------------------------------------------------------
 
 def view(state_json):
+    import doea_checks as C
+    import doea_design as D
+    from doea_util import jsl_safe
     st = _load_state(state_json)
     stage = st["stage"]
     idx = STAGES.index(stage)
     q = st.get("last_question") or {}
+    d = st.get("design") or {}
+    checks = list(st.get("checks") or []) + list(st.get("fit_checks") or [])
+    conf, why = C.confidence(checks) if d else ("", "")
+    nxt = _NEXT.get(stage)
     v = {
         "stage": stage,
         "stage_label": STAGE_LABELS[stage],
@@ -131,22 +518,82 @@ def view(state_json):
         "stage_lines": ["%d  %s" % (i, STAGE_LABELS[s]) for i, s in enumerate(STAGES)],
         "stage_marks": ["done" if i < idx else ("now" if i == idx else "todo") for i in range(len(STAGES))],
         "table": _s(st.get("table")),
+        "design_summary": D.design_summary(d) if d else "",
+        "design_lines": _design_lines(d) if d else [],
         "message": _s(st.get("last_message")),
         "question_text": _s(q.get("text")),
         "answer_type": _s(q.get("answer_type")) or "free_text",
         "options": [_s(o) for o in (q.get("options") or [])],
         "turn": int(st.get("turn") or 0),
+        "check_levels": [c["level"] for c in checks],
+        "check_texts": [c["text"] for c in checks],
+        "n_check_errors": sum(1 for c in checks if c["level"] == "error"),
+        "n_check_warnings": sum(1 for c in checks if c["level"] == "warning"),
+        "confidence": conf,
+        "confidence_reason": why,
+        "proposals": [{"id": p["id"], "title": p["title"], "detail": p["detail"], "in_jmp": p.get("in_jmp", "")}
+                      for p in st.get("proposals") or []],
+        "consent_text": _consent_text(st),
+        "continue_label": nxt[1] if nxt else "",
+        "can_continue": 1 if (nxt and d and stage != "load") else 0,
+        "ready": int(st.get("ready") or 0),
         "disclaimer": AI_DISCLAIMER,
         "data_notice": DATA_NOTICE,
         "model_name": _s((st.get("environment") or {}).get("model_name")),
+        "has_table": 1 if d else 0,
     }
-    return v
+    return jsl_safe(v)
+
+
+def _design_lines(d):
+    from doea_util import fmt
+    lines = []
+    for f in d.get("factors") or []:
+        if f.get("low") is not None and f.get("high") is not None:
+            rng = "%s to %s" % (fmt(f["low"]), fmt(f["high"]))
+        else:
+            rng = ", ".join(_s(x) for x in f.get("levels") or [])
+        lines.append("Factor  %s  (%s%s)  %s%s" % (f["name"], f["role"].lower(),
+                                                   ", hard to change" if f.get("changes") != "Easy" else "",
+                                                   rng, " " + f["units"] if f.get("units") else ""))
+    for r in d.get("responses") or []:
+        lim = []
+        if r.get("lower") is not None:
+            lim.append("lower " + fmt(r["lower"]))
+        if r.get("target") is not None:
+            lim.append("target " + fmt(r["target"]))
+        if r.get("upper") is not None:
+            lim.append("upper " + fmt(r["upper"]))
+        lines.append("Response  %s  (%s%s)" % (r["name"], (r.get("goal") or "no goal").lower(),
+                                               ", " + ", ".join(lim) if lim else ""))
+    m = d.get("model") or {}
+    if m.get("ok"):
+        lines.append("Planned model: " + ", ".join(t["label"] for t in m.get("terms") or []))
+    return lines
+
+
+def _consent_text(st):
+    c = st["consent"]
+    if not st.get("table"):
+        return ""
+    if not (c.get("results") and c.get("table") == st.get("table")):
+        return "Sent to the model: design definition and your answers. Results: not yet (you are asked first)."
+    parts = ["design definition, your answers, results computed by JMP"]
+    if c.get("data_table"):
+        parts.append("the whole data table")
+    elif c.get("flagged_runs"):
+        parts.append("values of flagged runs")
+    return "Sent to the model: " + ", ".join(parts) + "."
 
 
 _SECTION_KEYS = {
     "header": ["stage", "stage_label", "stage_index", "progress", "table"],
     "stages": ["stage_lines", "stage_marks"],
     "question": ["question_text", "answer_type", "options", "turn"],
+    "table": ["table", "design_summary", "design_lines", "consent_text"],
+    "checks": ["check_levels", "check_texts", "confidence", "confidence_reason"],
+    "proposals": ["proposals"],
+    "actions": ["continue_label", "can_continue", "ready", "has_table"],
 }
 
 
@@ -168,6 +615,48 @@ def ui_update(state_json, chat_json, pending, sigs_json):
     changed["chat"] = 0 if old.get("chat") == sigs["chat"] else 1
     return {"view": v, "changed": changed, "sigs": sigs,
             "chat_html": render_chat_html(chat_json, pending) if changed["chat"] else ""}
+
+
+# ---------------------------------------------------------------------------
+# summary (Markdown)
+# ---------------------------------------------------------------------------
+
+def summary_markdown(state_json):
+    import doea_checks as C
+    st = _load_state(state_json)
+    d = st.get("design") or {}
+    out = ["# DOE Analyzer - summary", ""]
+    if not d:
+        return "\n".join(out + ["No DOE table loaded."])
+    import doea_design as D
+    out += ["**Table:** %s  " % st["table"], "**Design:** %s  " % D.design_summary(d),
+            "**Model used for explanations:** %s  " % (st["environment"].get("model_name") or "none"),
+            "**JMP:** %s %s" % (st["environment"].get("jmp_product"), st["environment"].get("jmp_version")), ""]
+    out += ["## Design", ""] + ["- " + x for x in _design_lines(d)] + [""]
+    ctx = st["context"]
+    if any(ctx.get(k) for k in ("goal", "important_response", "smallest_effect", "run_notes", "notes")):
+        out += ["## Context", ""]
+        for k, lab in (("goal", "Goal"), ("important_response", "Most important response"),
+                       ("smallest_effect", "Smallest effect that matters")):
+            if ctx.get(k):
+                out.append("- %s: %s" % (lab, ctx[k]))
+        for x in (ctx.get("run_notes") or []) + (ctx.get("notes") or []):
+            out.append("- " + x)
+        out.append("")
+    checks = list(st.get("checks") or []) + list(st.get("fit_checks") or [])
+    conf, why = C.confidence(checks)
+    out += ["## Checks (rule-based, independent of the LLM)", "", "Confidence: **%s** - %s" % (conf, why), ""]
+    out += ["- %s: %s" % (c["level"].upper(), c["text"]) for c in checks] + [""]
+    if st.get("models"):
+        out += ["## Current models", ""]
+        for r, m in st["models"].items():
+            out.append("- %s: %s (%s)" % (r, ", ".join(t["label"] for t in m["terms"]), m.get("source", "")))
+        out.append("")
+    if st.get("decisions"):
+        out += ["## Decisions", ""] + ["- " + x for x in st["decisions"]] + [""]
+    out += ["## AI use", "", AI_DISCLAIMER, "", "**What the model sees:** " + DATA_NOTICE, "",
+            "**Sent in this analysis:** " + (_consent_text(st) or "nothing yet")]
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------------------

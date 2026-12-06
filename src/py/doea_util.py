@@ -110,10 +110,11 @@ def fmt(v, digits=4):
 
 
 def fmt_p(p):
-    """p-value as JMP shows it: <.0001 below 0.0001."""
+    """p-value as JMP shows it: <.0001 at or below 0.0001 (a report text
+    '<.0001' is read as 0.0001)."""
     if p is None:
         return ""
-    if p < 0.0001:
+    if p <= 0.0001:
         return "<.0001"
     return "%.4f" % p
 
