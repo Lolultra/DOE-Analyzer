@@ -352,4 +352,29 @@ md = core.summary_markdown(pr["state_json"])
 assert "## Checks" in md and "Run 5 was lost" in md and "What the model sees" in md
 assert core.hidden_copy_script(stc, custom_script.strip()).startswith('New Table( "Custom Design - Suzuki (synthetic) (DOE Analyzer copy)", Invisible')
 print("analysis flow ok")
+
+# ---------------------------------------------------------------------------
+# 8) DOE Interviewer session (fixture written by DOE Interviewer's own code)
+# ---------------------------------------------------------------------------
+sess = FT.read("interviewer_session.json")
+im = core.import_interviewer_session(stc, sess)
+assert im["ok"] == 1, im["error"]
+ctx = json.loads(im["state_json"])["context"]
+iv = ctx["interviewer"]
+assert iv["process"].startswith("Suzuki") and iv["expected_effects"][1] == "Temperature x Catalyst interaction"
+assert ctx["goal"] == "Maximize yield while keeping impurity low" and ctx["important_response"] == "Yield"
+assert any("Residual Pd" in n for n in im["notes"]) and any("noise standard deviation of about 1" in n for n in im["notes"])
+assert iv["factor_notes"][0]["notes"].startswith("Above 95")
+assert "expected_effects" in json.dumps(core.build_payload(im["state_json"])["context"])
+assert core.import_interviewer_session(stc, '{"app": "DOE Analyzer"}')["ok"] == 0
+assert core.import_interviewer_session(stc, "{not json")["ok"] == 0
+# imported before the table: kept when the table is loaded
+pre = core.import_interviewer_session(core.new_state(), sess)
+after = json.loads(core.load_table(pre["state_json"], json.dumps(info))["state_json"])
+assert after["context"]["interviewer"]["process"].startswith("Suzuki") and after["context"]["goal"].startswith("Maximize")
+# expected noise against JMP's RMSE
+assert any(c["code"] == "noise_larger" for c in C.fit_checks(dict(fy, rmse=2.5), des, None, 1.0))
+assert any(c["code"] == "noise_smaller" for c in C.fit_checks(dict(fy, rmse=0.4), des, None, 1.0))
+assert not any(c["code"].startswith("noise") for c in C.fit_checks(fy, des, None, 1.0))
+print("interviewer session ok")
 print("ALL OK")

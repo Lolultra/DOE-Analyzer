@@ -452,3 +452,26 @@ doea_NS:save_summary = Function( {},
 	Save Text File( path, doea_NS:summary_md );
 	1;
 );
+
+//_____ hand-off to DOE Interviewer __________________________________________//
+
+// Factors with their ranges, responses with goals and measured noise, active
+// effects and findings, as a DOE Interviewer session for the next design.
+doea_NS:export_for_interviewer = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	txt = doea_NS:py( "doea_core.export_interviewer_session(doea_state)" );
+	If( !Is String( txt ), Return( 0 ) );
+	If( txt == "", doea_NS:warn( "Load a DOE table first." ); Return( 0 ) );
+	dir = doea_NS:py( "doea_core.interviewer_sessions_dir()" );
+	If( !Is String( dir ), dir = "" );
+	If( dir == "", dir = doea_NS:sessions_dir );
+	path = Pick File( "Save for DOE Interviewer", dir, {"JSON Files|json", "All Files|*"}, 1, 1, "Next experiment.json" );
+	If( path == "", Return( 0 ) );
+	Save Text File( path, txt );
+	doea_NS:chat_add( "system", "Saved for DOE Interviewer: " || path || ". In DOE Interviewer, use Load session... to plan the next design from what was learned here.", "" );
+	doea_NS:refresh_view( 0 );
+	1;
+);
