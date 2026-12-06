@@ -24,7 +24,7 @@ download the artifact. Tagged versions (`v0.1.0`, ...) appear under
 | `DOE_Analyzer_standalone.jsl` | Open in JMP and run (Ctrl+R) without installing; best for troubleshooting |
 
 User documentation: [`src/README.md`](src/README.md). It also opens from the
-add-in's Help button.
+add-in's Help button. What to click and what to expect in JMP: [`TESTING.md`](TESTING.md).
 
 ## Probe script
 

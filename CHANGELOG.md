@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- TESTING.md: checklist for testing in JMP (what to click, what to expect).
 - Fit stages in the core, ready for the JMP side once the probe output is in
   (the window still stops after the data check):
   - fit_plan: the Fit Model scripts still to run (one launch per group of
