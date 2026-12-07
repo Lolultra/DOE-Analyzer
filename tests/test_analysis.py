@@ -110,6 +110,16 @@ dm = rm["design"]
 assert dm["model"]["no_intercept"] == 1 and all(f["role"] == "Mixture" for f in dm["factors"])
 assert D.parameter_count(dm["model"]["terms"], dm) == 6          # no intercept in a mixture model
 # a model script with an effect the add-in cannot read is never rewritten
+# response added by hand (no Response Limits, no Model script): numeric columns without a role
+info_nr = json.loads(json.dumps(info))
+info_nr.pop("table_script")
+info_nr.pop("model_script")
+for c in info_nr["columns"]:
+    c["response_limits"] = ""
+    c["script"] = ""
+rn = D.read_design(json.dumps(info_nr))
+assert rn["ok"] == 1 and [r["name"] for r in rn["design"]["responses"]] == ["Yield", "Impurity"], rn["error"]
+assert any("taken as responses" in n for n in rn["design"]["notes"]) and rn["design"]["model"]["ok"] == 0
 bad = D.parse_fit_model('Fit Model( Y( :Y ), Effects( :A, Polynomial( :B, 3 ) ) )')
 assert bad["ok"] == 0 and "cannot read" in bad["error"]
 assert D.parse_fit_model("")["ok"] == 0
@@ -265,6 +275,9 @@ for val in data["Yield"]:
         assert repr(val) not in blob, val                 # no measured values without consent
 assert "Fit Model" not in blob                           # no scripts to the model
 assert core.load_table(st0, json.dumps({"columns": []}))["ok"] == 0
+# asked once per table: declining also counts as an answer (changeable with the button)
+assert core.needs_consent(core.set_consent(st, 0, 0, 0, "Claude", "now")) == 0
+assert core.needs_consent(core.new_state()) == 0
 
 stc = core.set_consent(st, 1, 0, 0, "Claude", "2026-12-04")
 assert core.needs_consent(stc) == 0
@@ -280,6 +293,18 @@ pl = core.build_payload(stt)
 assert len(pl["data_table"]) == 18 and pl["data_table"][0]["Temperature"] == data["Temperature"][0]
 assert core.set_consent(st, 0, 1, 1, "x", "now") and core.build_payload(core.set_consent(st, 0, 1, 1, "x", "now")).get("data_table") is None
 assert json.loads(core.preview(stc)) == core.build_payload(stc)
+# history keeps only the user's words; numbers the user wrote earlier may be repeated
+hh = core.add_history("[]", "[ANALYSIS]\n{\"big\": 1}\n[USER]\nThe noise is about 0.8 %", '{"message": "ok"}')
+assert json.loads(hh)[0]["content"] == "[USER]\nThe noise is about 0.8 %"
+assert core.process_reply(stc, json.dumps({"message": "You expect noise of 0.8 %."}))["ok"] == 0
+assert core.process_reply(stc, json.dumps({"message": "You expect noise of 0.8 %."}), "", hh)["ok"] == 1
+sv = json.loads(stc)
+sv["environment"]["jmp_version"] = "19.1.0"
+assert core.process_reply(json.dumps(sv), json.dumps({"message": "In JMP 19.1 the report shows it."}))["ok"] == 1
+# a stage this version cannot run is shown, not offered
+vchk = core.view(core.advance(stc)["state_json"])
+assert vchk["can_continue"] == 0 and "later version" in vchk["continue_label"], vchk["continue_label"]
+assert core.view(stc)["can_continue"] == 1
 # a new table resets the consent
 lt2 = core.load_table(stc, json.dumps(split))
 assert core.needs_consent(lt2["state_json"]) == 1

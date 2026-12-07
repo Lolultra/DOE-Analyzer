@@ -229,7 +229,7 @@ doea_NS:run_turn = Function( {user_text, show_text},
 			);
 			doea_reply = resp["text"];
 			Python Send( doea_reply );
-			res = doea_NS:py( "doea_core.process_reply(doea_state, doea_reply, doea_user)" );
+			res = doea_NS:py( "doea_core.process_reply(doea_state, doea_reply, doea_user, doea_hist)" );
 			If( doea_NS:py_failed( res ), err = "internal error while reading the answer"; Break() );
 			If( res["ok"] == 1, ok = 1; Break() );
 			tries++;
@@ -316,6 +316,7 @@ doea_NS:ask_consent = Function( {},
 		Panel Box( "What may " || mname || " see from table '" || v["table"] || "'?",
 			V List Box(
 				Text Box( "Always sent: the design definition (factor and response names, ranges, units, goals, model terms) and your answers.", <<Set Wrap( 480 ) ),
+				Text Box( If( v["consent_text"] == "", "", "Now: " || v["consent_text"] ), <<Set Wrap( 480 ), <<Text Color( "Gray" ) ),
 				Spacer Box( Size( 0, 8 ) ),
 				doea_NS:c_res_CB = Check Box( {"Results computed by JMP from the measured data"} ),
 				Text Box( "Model statistics, estimates and p-values, predicted optimum, findings of the data checks. Needed for explanations of your results; without it the guide only explains what to look at.", <<Set Wrap( 480 ), <<Text Color( "Gray" ) ),
@@ -353,6 +354,20 @@ doea_NS:ask_consent = Function( {},
 	Python Send( doea_when );
 	s = doea_NS:py( "doea_core.set_consent(doea_state, int(doea_res), int(doea_flag), int(doea_tab), doea_mname, doea_when)" );
 	If( Is String( s ), doea_NS:state_json = s );
+	1;
+);
+
+// "What the model may see...": change the choice at any time
+doea_NS:on_consent = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	v = doea_NS:py_view();
+	If( v["has_table"] != 1, doea_NS:warn( "Load a DOE table first." ); Return( 0 ) );
+	If( doea_NS:ask_consent(),
+		v = doea_NS:py_view();
+		doea_NS:chat_add( "system", v["consent_text"], "" );
+		doea_NS:refresh();
+	);
 	1;
 );
 

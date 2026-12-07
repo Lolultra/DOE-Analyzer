@@ -1,6 +1,21 @@
 # Changelog
 
 ## Unreleased
+- Review fixes:
+  - The consent dialog is asked once per table (declining counts as an
+    answer); "What the model may see..." changes the choice at any time and
+    shows the current one.
+  - Earlier turns in the history keep only the user's words: the analysis
+    section is sent fresh with every request (lower cost, no outdated fact
+    ids).
+  - Numbers the user wrote in earlier answers, and the JMP version, are no
+    longer rejected as "typed statistics".
+  - A step this version cannot run yet is shown as "arrives in a later
+    version" instead of offering a Continue that fails.
+  - Tables whose responses have no Response Limits (columns added by hand):
+    numeric columns without a design role that hold values are taken as
+    responses, with a note to set Response Limits.
+  - The model table (opened under its file name) is not offered as a DOE table.
 - Export for DOE Interviewer... (bottom row): saves what was learned as a DOE
   Interviewer session (factors with their ranges, responses with goals and
   the measured noise, active effects as expected effects, run notes and
