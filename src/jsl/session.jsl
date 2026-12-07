@@ -291,14 +291,6 @@ doea_NS:start_context = Function( {},
 	doea_NS:run_turn( "The table is loaded. Greet me in one short sentence, describe the design in one sentence, and ask your first question about the experiment.", "" )
 );
 
-// what the model is asked to do when a stage starts
-doea_NS:stage_start_text = Function( {stage},
-	Match( stage,
-		"check", "We are at the data check. Explain the findings in data_check briefly and ask about the runs they flag.",
-		"Continue with this stage."
-	)
-);
-
 //_____ consent: results from measured data ________________________________//
 
 // Asked before the first stage that would send results computed from the
@@ -394,7 +386,11 @@ doea_NS:on_continue = Function( {},
 	doea_NS:state_json = a["state_json"];
 	doea_NS:chat_add( "system", "**Step: " || a["label"] || "**", "" );
 	doea_NS:refresh();
-	If( doea_NS:connected, doea_NS:run_turn( doea_NS:stage_start_text( a["stage"] ), "" ) );
+	// what the model is asked to do when a stage starts (doea_core.STAGE_START)
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	t = doea_NS:py( "doea_core.stage_start(doea_state)" );
+	If( doea_NS:connected & Is String( t ), doea_NS:run_turn( t, "" ) );
 	1;
 );
 

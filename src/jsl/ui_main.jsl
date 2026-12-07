@@ -276,6 +276,7 @@ doea_NS:render_cards = Function( {v},
 
 doea_NS:render_actions = Function( {v},
 	{Default Local},
+	doea_NS:steps_TB << Set Text( If( N Items( v["jmp_steps"] ) > 0, "In JMP:\!N" || doea_NS:bullets( v["jmp_steps"] ), "" ) );
 	doea_NS:continue_TB << Set Text( If( v["continue_label"] != "", "Next: " || v["continue_label"], "" ) );
 	doea_NS:continue_BB << Enable( v["can_continue"] == 1 );
 );
@@ -537,6 +538,8 @@ doea_NS:build_window = Function( {},
 						doea_NS:section(
 							V List Box(
 								doea_NS:stage_HOLD = V List Box(),
+								Spacer Box( Size( 0, 6 ) ),
+								doea_NS:steps_TB = Text Box( "", <<Set Font Size( 8 ), <<Text Color( "Gray" ), <<Set Wrap( doea_NS:side_w - 30 ) ),
 								Spacer Box( Size( 0, 6 ) ),
 								H List Box(
 									doea_NS:continue_BB = Button Box( "Continue", doea_NS:on_continue() ),
