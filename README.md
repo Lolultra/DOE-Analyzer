@@ -30,8 +30,9 @@ add-in's Help button.
 
 `tools/probe_jmp.jsl` tries the JSL calls the add-in will build on (reading
 table scripts, a hidden copy of the table, Fit Model with Run, reading report
-tables, panels on report windows) and writes JMP's answers to
-`Documents/DOE Analyzer probe/`. Its output becomes test fixtures, so no JSL
+tables, panels on report windows, the Profiler with desirability, saved
+residuals, Durbin-Watson, Box-Cox, a refit with one effect less) and writes
+JMP's answers to `Documents/DOE Analyzer probe/`. Its output becomes test fixtures, so no JSL
 is guessed. Instructions are at the top of the file.
 
 ## Repository layout
