@@ -12,8 +12,22 @@ on its first start.
 
 ## Status
 
-Version 0.1.0 sets up the window, the model connection and the settings.
-Loading a DOE table and the guided analysis arrive in the next versions.
+Version 0.2.0 covers steps 0 to 2: load the DOE table, the context
+questions and the data check. Fitting and the later steps follow once the
+JMP scripts they need are verified.
+
+## How to use
+
+1. Select a model at the top (Configure models... to set up keys).
+2. Load DOE table... on the right: pick the table made by a JMP DOE platform,
+   with the results entered. DOE Analyzer only reads it.
+3. Optional: Import DOE Interviewer session... brings the process, the
+   objective, the expected effects and the prior knowledge from the interview.
+4. Answer the questions about the experiment in the chat.
+5. Press Continue to go to the next step. Before the data check you choose
+   what the model may see from this table (nothing is ticked by default).
+6. Preview what is sent shows the exact content of every request; Summary
+   shows everything found so far and saves it as Markdown.
 
 ## The analysis path
 
@@ -51,8 +65,8 @@ approved for internal demos only; get approval before distributing.
 ## What the model sees
 
 DOE Analyzer sends to the selected model provider: the design definition
-(factor and response names, ranges, units, goals, limits, model terms) and
-your answers and notes. Results that JMP computed from your measured data
+(factor and response names, ranges, units, goals, limits, model terms),
+your answers and notes, and an imported DOE Interviewer session. Results that JMP computed from your measured data
 (model statistics, estimates, p-values, predicted optimum, findings of the
 data checks) are sent only after you agree, once per table. The measured
 values of runs the checks flag, or the whole data table, are separate

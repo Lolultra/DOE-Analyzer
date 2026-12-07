@@ -1,0 +1,705 @@
+{
+ "_note": "SYNTHETIC report extraction in the add-in's own format; numbers are made up, not JMP output. Replace with the probe capture (F1) when it arrives.",
+ "platform": "Fit Least Squares",
+ "outlines": [
+  {
+   "path": [
+    "Least Squares Fit"
+   ],
+   "title": "Effect Summary",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Source",
+       "kind": "string",
+       "values": [
+        "Temperature",
+        "Temperature*Temperature",
+        "Time"
+       ]
+      },
+      {
+       "heading": "LogWorth",
+       "kind": "number",
+       "values": [
+        5.2,
+        3.5,
+        2.9
+       ]
+      },
+      {
+       "heading": "PValue",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        0.0003,
+        0.0012
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Yield",
+    "Summary of Fit"
+   ],
+   "title": "Summary of Fit",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "",
+       "kind": "string",
+       "values": [
+        "RSquare",
+        "RSquare Adj",
+        "Root Mean Square Error",
+        "Mean of Response",
+        "Observations (or Sum Wgts)"
+       ]
+      },
+      {
+       "heading": "",
+       "kind": "number",
+       "values": [
+        0.962,
+        0.927,
+        1.21,
+        78.4,
+        17
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Yield",
+    "Analysis of Variance"
+   ],
+   "title": "Analysis of Variance",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Source",
+       "kind": "string",
+       "values": [
+        "Model",
+        "Error",
+        "C. Total"
+       ]
+      },
+      {
+       "heading": "DF",
+       "kind": "number",
+       "values": [
+        8,
+        8,
+        16
+       ]
+      },
+      {
+       "heading": "Sum of Squares",
+       "kind": "number",
+       "values": [
+        301.2,
+        11.7,
+        312.9
+       ]
+      },
+      {
+       "heading": "Mean Square",
+       "kind": "number",
+       "values": [
+        37.6,
+        1.46,
+        null
+       ]
+      },
+      {
+       "heading": "F Ratio",
+       "kind": "number",
+       "values": [
+        25.7,
+        null,
+        null
+       ]
+      },
+      {
+       "heading": "Prob > F",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        null,
+        null
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Yield",
+    "Lack Of Fit"
+   ],
+   "title": "Lack Of Fit",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Source",
+       "kind": "string",
+       "values": [
+        "Lack Of Fit",
+        "Pure Error",
+        "Total Error"
+       ]
+      },
+      {
+       "heading": "DF",
+       "kind": "number",
+       "values": [
+        6,
+        2,
+        8
+       ]
+      },
+      {
+       "heading": "Sum of Squares",
+       "kind": "number",
+       "values": [
+        8.1,
+        3.6,
+        11.7
+       ]
+      },
+      {
+       "heading": "Mean Square",
+       "kind": "number",
+       "values": [
+        1.35,
+        1.8,
+        null
+       ]
+      },
+      {
+       "heading": "F Ratio",
+       "kind": "number",
+       "values": [
+        0.75,
+        null,
+        null
+       ]
+      },
+      {
+       "heading": "Prob > F",
+       "kind": "number",
+       "values": [
+        0.6656,
+        null,
+        null
+       ]
+      },
+      {
+       "heading": "Max RSq",
+       "kind": "number",
+       "values": [
+        null,
+        null,
+        0.988
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Yield",
+    "Parameter Estimates"
+   ],
+   "title": "Parameter Estimates",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Term",
+       "kind": "string",
+       "values": [
+        "Intercept",
+        "Temperature(60,90)",
+        "Time(2,8)",
+        "Catalyst(0.5,2)",
+        "Supplier[A]",
+        "Temperature*Time",
+        "Temperature*Catalyst",
+        "Time*Catalyst",
+        "Temperature*Temperature"
+       ]
+      },
+      {
+       "heading": "Estimate",
+       "kind": "number",
+       "values": [
+        80.9,
+        6.1,
+        2.95,
+        0.31,
+        1.52,
+        2.41,
+        -0.22,
+        0.47,
+        -3.86
+       ]
+      },
+      {
+       "heading": "Std Error",
+       "kind": "number",
+       "values": [
+        0.52,
+        0.3,
+        0.3,
+        0.3,
+        0.29,
+        0.43,
+        0.43,
+        0.43,
+        0.61
+       ]
+      },
+      {
+       "heading": "t Ratio",
+       "kind": "number",
+       "values": [
+        155.6,
+        20.3,
+        9.8,
+        1.03,
+        5.2,
+        5.6,
+        -0.51,
+        1.09,
+        -6.3
+       ]
+      },
+      {
+       "heading": "Prob>|t|",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        "<.0001",
+        0.0012,
+        0.333,
+        0.0008,
+        0.0005,
+        0.624,
+        0.307,
+        0.0002
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Yield",
+    "Effect Tests"
+   ],
+   "title": "Effect Tests",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Source",
+       "kind": "string",
+       "values": [
+        "Temperature",
+        "Time",
+        "Catalyst",
+        "Supplier",
+        "Temperature*Time",
+        "Temperature*Catalyst",
+        "Time*Catalyst",
+        "Temperature*Temperature"
+       ]
+      },
+      {
+       "heading": "Nparm",
+       "kind": "number",
+       "values": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ]
+      },
+      {
+       "heading": "DF",
+       "kind": "number",
+       "values": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ]
+      },
+      {
+       "heading": "Sum of Squares",
+       "kind": "number",
+       "values": [
+        601.0,
+        139.2,
+        1.55,
+        39.4,
+        46.4,
+        0.38,
+        1.77,
+        58.1
+       ]
+      },
+      {
+       "heading": "F Ratio",
+       "kind": "number",
+       "values": [
+        411.6,
+        95.3,
+        1.06,
+        27.0,
+        31.8,
+        0.26,
+        1.21,
+        39.8
+       ]
+      },
+      {
+       "heading": "Prob > F",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        0.0012,
+        0.333,
+        0.0008,
+        0.0005,
+        0.624,
+        0.307,
+        0.0002
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Impurity",
+    "Summary of Fit"
+   ],
+   "title": "Summary of Fit",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "",
+       "kind": "string",
+       "values": [
+        "RSquare",
+        "RSquare Adj",
+        "Root Mean Square Error",
+        "Mean of Response",
+        "Observations (or Sum Wgts)"
+       ]
+      },
+      {
+       "heading": "",
+       "kind": "number",
+       "values": [
+        0.951,
+        0.907,
+        0.052,
+        0.61,
+        18
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Impurity",
+    "Analysis of Variance"
+   ],
+   "title": "Analysis of Variance",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Source",
+       "kind": "string",
+       "values": [
+        "Model",
+        "Error",
+        "C. Total"
+       ]
+      },
+      {
+       "heading": "DF",
+       "kind": "number",
+       "values": [
+        8,
+        9,
+        17
+       ]
+      },
+      {
+       "heading": "Sum of Squares",
+       "kind": "number",
+       "values": [
+        0.47,
+        0.024,
+        0.494
+       ]
+      },
+      {
+       "heading": "Mean Square",
+       "kind": "number",
+       "values": [
+        0.059,
+        0.0027,
+        null
+       ]
+      },
+      {
+       "heading": "F Ratio",
+       "kind": "number",
+       "values": [
+        21.8,
+        null,
+        null
+       ]
+      },
+      {
+       "heading": "Prob > F",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        null,
+        null
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Impurity",
+    "Parameter Estimates"
+   ],
+   "title": "Parameter Estimates",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Term",
+       "kind": "string",
+       "values": [
+        "Intercept",
+        "Temperature(60,90)",
+        "Time(2,8)",
+        "Catalyst(0.5,2)",
+        "Supplier[A]",
+        "(Temperature-75)*(Time-5)",
+        "(Temperature-75)*(Catalyst-1.25)",
+        "(Time-5)*(Catalyst-1.25)",
+        "(Temperature-75)*(Temperature-75)"
+       ]
+      },
+      {
+       "heading": "Estimate",
+       "kind": "number",
+       "values": [
+        0.61,
+        0.247,
+        0.012,
+        -0.096,
+        0.004,
+        0.006,
+        -0.011,
+        0.003,
+        -0.004
+       ]
+      },
+      {
+       "heading": "Std Error",
+       "kind": "number",
+       "values": [
+        0.02,
+        0.02,
+        0.02,
+        0.02,
+        0.02,
+        0.02,
+        0.02,
+        0.02,
+        0.02
+       ]
+      },
+      {
+       "heading": "t Ratio",
+       "kind": "number",
+       "values": [
+        30,
+        12,
+        0.6,
+        -4.8,
+        0.2,
+        0.3,
+        -0.5,
+        0.1,
+        -0.2
+       ]
+      },
+      {
+       "heading": "Prob>|t|",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        "<.0001",
+        0.561,
+        0.001,
+        0.846,
+        0.771,
+        0.629,
+        0.92,
+        0.846
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "path": [
+    "Response Impurity",
+    "Effect Tests"
+   ],
+   "title": "Effect Tests",
+   "help_key": "",
+   "tables": [
+    {
+     "columns": [
+      {
+       "heading": "Source",
+       "kind": "string",
+       "values": [
+        "Temperature",
+        "Time",
+        "Catalyst",
+        "Supplier",
+        "Temperature*Time",
+        "Temperature*Catalyst",
+        "Time*Catalyst",
+        "Temperature*Temperature"
+       ]
+      },
+      {
+       "heading": "Nparm",
+       "kind": "number",
+       "values": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ]
+      },
+      {
+       "heading": "DF",
+       "kind": "number",
+       "values": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+       ]
+      },
+      {
+       "heading": "Sum of Squares",
+       "kind": "number",
+       "values": [
+        0.4,
+        0.4,
+        0.4,
+        0.4,
+        0.4,
+        0.4,
+        0.4,
+        0.4
+       ]
+      },
+      {
+       "heading": "F Ratio",
+       "kind": "number",
+       "values": [
+        144,
+        0.36,
+        23,
+        0.04,
+        0.09,
+        0.25,
+        0.01,
+        0.04
+       ]
+      },
+      {
+       "heading": "Prob > F",
+       "kind": "number",
+       "values": [
+        "<.0001",
+        0.561,
+        0.001,
+        0.846,
+        0.771,
+        0.629,
+        0.92,
+        0.846
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

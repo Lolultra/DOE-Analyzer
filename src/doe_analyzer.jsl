@@ -1,7 +1,7 @@
 //////////////////////////////////////////////////////////////////////////
 //				DOE Analyzer											//
 //				LLM-guided analysis of a designed experiment in JMP		//
-//				Version 0.1.0 - December 2026								//
+//				Version 0.2.0 - December 2026								//
 //////////////////////////////////////////////////////////////////////////
 /*
 Workflow (sibling of DOE Interviewer)
@@ -59,7 +59,7 @@ If( Namespace Exists( "doea_NS" ),
 	Namespace( "doea_NS" ) << Delete;
 );
 New Namespace( "doea_NS" );
-doea_NS:version = "0.1.0";
+doea_NS:version = "0.2.0";
 doea_NS:connected = 0;
 doea_NS:model = "";
 doea_NS:jmp_session = "";
@@ -122,7 +122,7 @@ If( File Exists( doea_NS:base || "jsl/config.jsl" ),
 );
 doea_NS:log( "base folder: " || doea_NS:base );
 
-For Each( {doea_mod}, {"config", "llm_client", "session", "ui_main"},
+For Each( {doea_mod}, {"config", "llm_client", "session", "table_reader", "ui_main"},
 	If( doea_ok,
 		doea_NS:log( "loading jsl/" || doea_mod || ".jsl" );
 		If( !File Exists( doea_NS:base || "jsl/" || doea_mod || ".jsl" ),

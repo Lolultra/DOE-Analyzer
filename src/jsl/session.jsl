@@ -165,3 +165,313 @@ doea_NS:load_session = Function( {},
 	doea_NS:refresh();
 	1;
 );
+
+//_____ the model's instructions _____________________________________________//
+
+doea_NS:system_prompt = Function( {compact},
+	{Default Local},
+	f = doea_NS:addin_dir || "prompts/" || If( compact, "system_compact.txt", "system_analyzer.txt" );
+	txt = Load Text File( f );
+	lang = doea_NS:lang_CB << Get Selected;
+	If( lang == "Match my language",
+		lang = "the language the user writes in (default English)"
+	);
+	lvl = doea_NS:level_CB << Get Selected;
+	txt = Substitute( txt, "{{LANGUAGE}}", lang, "{{USER_LEVEL}}", lvl );
+	txt;
+);
+
+//_____ one turn _____________________________________________________________//
+
+// user_text: what goes into [USER]; show_text: what the chat shows ("" = nothing)
+doea_NS:run_turn = Function( {user_text, show_text},
+	{Default Local},
+	If( !doea_NS:connected,
+		doea_NS:warn( "Select and connect a model first (top of the window)." );
+		Return( 0 );
+	);
+	If( doea_NS:busy, Return( 0 ) );
+	doea_NS:busy = 1;	// set first: the chat then shows the "thinking" bubble
+	If( show_text != "", doea_NS:chat_add( "user", show_text, "" ) );
+	doea_NS:render_chat();
+	doea_NS:thinking_TB << Set Text( "Waiting for the model ..." );
+	doea_NS:send_BB << Enable( 0 );
+	Wait( 0.05 );
+
+	ok = 0;
+	err = "";
+	cancelled = 0;
+	Try(
+		compact = doea_NS:is_jmp_model();
+		sys = doea_NS:system_prompt( compact );
+		doea_state = doea_NS:state_json;
+		doea_hist = doea_NS:history_json;
+		doea_user = user_text;
+		doea_sys = sys;
+		doea_compact = compact;
+		doea_maxc = If( compact, doea_NS:jmp_max_chars, 0 );
+		Python Send( doea_state );
+		Python Send( doea_hist );
+		Python Send( doea_user );
+		Python Send( doea_sys );
+		Python Send( doea_compact );
+		Python Send( doea_maxc );
+		req = doea_NS:py( "doea_core.build_request(doea_state, doea_hist, doea_user, doea_sys, int(doea_compact), int(doea_maxc), 3 if int(doea_compact) else 6)" );
+		If( doea_NS:py_failed( req ), Throw( "could not build the request" ) );
+
+		resp = doea_NS:llm_send( req["messages_json"], req["flat_prompt"], sys );
+		tries = 0;
+		While( 1,
+			If( resp["ok"] != 1,
+				err = resp["error"];
+				If( Contains( resp, "cancelled" ), cancelled = 1 );
+				Break();
+			);
+			doea_reply = resp["text"];
+			Python Send( doea_reply );
+			res = doea_NS:py( "doea_core.process_reply(doea_state, doea_reply, doea_user)" );
+			If( doea_NS:py_failed( res ), err = "internal error while reading the answer"; Break() );
+			If( res["ok"] == 1, ok = 1; Break() );
+			tries++;
+			If( tries > 2,
+				err = "The model's answer could not be used after 2 repair attempts: " || Concat Items( res["errors"], "; " );
+				Break();
+			);
+			doea_NS:log( "repair request: " || Concat Items( res["errors"], "; " ) );
+			// repair retry: send the problems and the bad reply back
+			doea_msgs = req["messages_json"];
+			doea_bad = resp["text"];
+			doea_tmpl = Load Text File( doea_NS:addin_dir || "prompts/repair_json.txt" );
+			doea_errs = res["errors_json"];
+			Python Send( doea_msgs );
+			Python Send( doea_bad );
+			Python Send( doea_tmpl );
+			Python Send( doea_errs );
+			rep = doea_NS:py( "doea_core.build_repair_request(doea_msgs, doea_sys, doea_bad, doea_tmpl, doea_errs, int(doea_maxc))" );
+			If( doea_NS:py_failed( rep ), err = "internal error"; Break() );
+			resp = doea_NS:llm_send( rep["messages_json"], rep["flat_prompt"], sys );
+		);
+
+		If( ok,
+			doea_NS:state_json = res["state_json"];
+			doea_umsg = req["user_message"];
+			doea_clean = res["clean_reply"];
+			Python Send( doea_umsg );
+			Python Send( doea_clean );
+			h = doea_NS:py( "doea_core.add_history(doea_hist, doea_umsg, doea_clean, 12)" );
+			If( Is String( h ), doea_NS:history_json = h );
+			doea_NS:chat_add( "assistant", res["message"], res["question_text"] );
+			// settings outside the tested ranges, found by code
+			For( i = 1, i <= N Items( res["notes"] ), i++,
+				doea_NS:chat_add( "system", "Check: " || res["notes"][i], "" )
+			);
+			If( N Items( res["warnings"] ) > 0,
+				doea_NS:log( "reply warnings: " || Concat Items( res["warnings"], "; " ) )
+			);
+			doea_NS:started = 1;
+		,
+			If( cancelled,
+				doea_NS:chat_add( "system", "Waiting was cancelled - nothing was changed. Press Send to try again.", "" ),
+				doea_NS:chat_add( "system", "Problem: " || err || "\!NYour answer was kept - press Send again to retry.", "" )
+			)
+		);
+	,
+		doea_NS:chat_add( "system", "Problem: " || Char( exception_msg ), "" )
+	);
+
+	doea_NS:busy = 0;
+	If( Is Empty( doea_NS:main_WIN ), Return( 0 ) );	// window was closed while waiting
+	Try( doea_NS:thinking_TB << Set Text( "" ) );
+	Try( doea_NS:send_BB << Enable( 1 ) );
+	doea_NS:refresh();
+	ok;
+);
+
+doea_NS:start_context = Function( {},
+	doea_NS:run_turn( "The table is loaded. Greet me in one short sentence, describe the design in one sentence, and ask your first question about the experiment.", "" )
+);
+
+// what the model is asked to do when a stage starts
+doea_NS:stage_start_text = Function( {stage},
+	Match( stage,
+		"check", "We are at the data check. Explain the findings in data_check briefly and ask about the runs they flag.",
+		"Continue with this stage."
+	)
+);
+
+//_____ consent: results from measured data ________________________________//
+
+// Asked before the first stage that would send results computed from the
+// measured data. Nothing is ticked: sharing is an explicit choice.
+doea_NS:ask_consent = Function( {},
+	{Default Local},
+	v = doea_NS:py_view();
+	mname = If( doea_NS:model == "", "the selected model", doea_NS:model );
+	doea_NS:c_res = 0;
+	doea_NS:c_flag = 0;
+	doea_NS:c_tab = 0;
+	w = New Window( "DOE Analyzer - share results with the model?",
+		<<Modal,
+		<<Return Result,
+		Panel Box( "What may " || mname || " see from table '" || v["table"] || "'?",
+			V List Box(
+				Text Box( "Always sent: the design definition (factor and response names, ranges, units, goals, model terms) and your answers.", <<Set Wrap( 480 ) ),
+				Spacer Box( Size( 0, 8 ) ),
+				doea_NS:c_res_CB = Check Box( {"Results computed by JMP from the measured data"} ),
+				Text Box( "Model statistics, estimates and p-values, predicted optimum, findings of the data checks. Needed for explanations of your results; without it the guide only explains what to look at.", <<Set Wrap( 480 ), <<Text Color( "Gray" ) ),
+				Spacer Box( Size( 0, 6 ) ),
+				doea_NS:c_flag_CB = Check Box( {"Values of flagged runs"} ),
+				Text Box( "Settings and measured values of the runs the checks flag (missing, unusual or outlying runs).", <<Set Wrap( 480 ), <<Text Color( "Gray" ) ),
+				Spacer Box( Size( 0, 6 ) ),
+				doea_NS:c_tab_CB = Check Box( {"The whole data table"} ),
+				Text Box( "All factor settings and measured values of every run.", <<Set Wrap( 480 ), <<Text Color( "Gray" ) ),
+				Spacer Box( Size( 0, 8 ) ),
+				Text Box( "Graphs are never sent. Use only a model and provider approved for this information; you are responsible for this choice. 'Preview what is sent' shows the exact content at any time.", <<Set Wrap( 480 ), <<Text Color( "Gray" ) )
+			)
+		),
+		H List Box(
+			Button Box( "OK",
+				doea_NS:c_res = N Items( doea_NS:c_res_CB << Get Selected ) > 0;
+				doea_NS:c_flag = N Items( doea_NS:c_flag_CB << Get Selected ) > 0;
+				doea_NS:c_tab = N Items( doea_NS:c_tab_CB << Get Selected ) > 0;
+			),
+			Button Box( "Cancel" )
+		)
+	);
+	If( w["Button"] != 1, Return( 0 ) );
+	doea_state = doea_NS:state_json;
+	doea_res = doea_NS:c_res;
+	doea_flag = doea_NS:c_flag;
+	doea_tab = doea_NS:c_tab;
+	doea_mname = mname;
+	doea_when = Try( Format( Today(), "yyyy-mm-dd" ), Char( Today() ) );
+	Python Send( doea_state );
+	Python Send( doea_res );
+	Python Send( doea_flag );
+	Python Send( doea_tab );
+	Python Send( doea_mname );
+	Python Send( doea_when );
+	s = doea_NS:py( "doea_core.set_consent(doea_state, int(doea_res), int(doea_flag), int(doea_tab), doea_mname, doea_when)" );
+	If( Is String( s ), doea_NS:state_json = s );
+	1;
+);
+
+//_____ stages ________________________________________________________________//
+
+doea_NS:on_continue = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	nc = doea_NS:py( "doea_core.needs_consent(doea_state)" );
+	If( nc == 1,
+		If( !doea_NS:ask_consent(), Return( 0 ) )
+	);
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	a = doea_NS:py( "doea_core.advance(doea_state)" );
+	If( doea_NS:py_failed( a ), Return( 0 ) );
+	If( a["ok"] != 1,
+		doea_NS:chat_add( "system", a["error"], "" );
+		doea_NS:refresh();
+		Return( 0 );
+	);
+	doea_NS:state_json = a["state_json"];
+	doea_NS:chat_add( "system", "**Step: " || a["label"] || "**", "" );
+	doea_NS:refresh();
+	If( doea_NS:connected, doea_NS:run_turn( doea_NS:stage_start_text( a["stage"] ), "" ) );
+	1;
+);
+
+//_____ proposal cards ________________________________________________________//
+
+doea_NS:on_proposal = Function( {pid, action},
+	{Default Local},
+	If( doea_NS:busy, Return( 0 ) );
+	doea_state = doea_NS:state_json;
+	doea_pid = pid;
+	doea_action = action;
+	Python Send( doea_state );
+	Python Send( doea_pid );
+	Python Send( doea_action );
+	r = doea_NS:py( "doea_core.apply_proposal(doea_state, doea_pid, doea_action)" );
+	If( doea_NS:py_failed( r ), Return( 0 ) );
+	If( r["ok"] != 1, doea_NS:warn( r["error"] ); Return( 0 ) );
+	doea_NS:state_json = r["state_json"];
+	If( r["text"] != "", doea_NS:chat_add( "system", r["text"], "" ) );
+	// the clicked button lives inside the card: hide the card instead of
+	// rebuilding the list from its own script (rebuilt on the next refresh)
+	If( Contains( doea_NS:card_boxes, pid ), Try( doea_NS:card_boxes[pid] << Visibility( "Collapse" ) ) );
+	doea_NS:refresh_view( 0 );
+	1;
+);
+
+//_____ preview and summary ____________________________________________________//
+
+doea_NS:show_preview = Function( {},
+	{Default Local},
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	t = doea_NS:py( "doea_core.preview(doea_state)" );
+	If( !Is String( t ), Return( 0 ) );
+	New Window( "DOE Analyzer - what is sent to the model",
+		Border Box( Left( 16 ), Right( 16 ), Top( 10 ), Bottom( 12 ),
+			V List Box(
+				Text Box( "Every request to the model carries this analysis section, plus the instructions and your messages. It changes as the analysis goes on.", <<Set Wrap( 620 ) ),
+				Spacer Box( Size( 0, 6 ) ),
+				Text Edit Box( t, <<Set Width( 620 ), <<Set N Lines( 28 ) )
+			)
+		)
+	);
+	1;
+);
+
+doea_NS:show_summary = Function( {},
+	{Default Local},
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	md = doea_NS:py( "doea_core.summary_markdown(doea_state)" );
+	If( !Is String( md ), Return( 0 ) );
+	doea_NS:summary_md = md;
+	New Window( "DOE Analyzer - summary",
+		Border Box( Left( 16 ), Right( 16 ), Top( 10 ), Bottom( 12 ),
+			V List Box(
+				Text Edit Box( md, <<Set Width( 640 ), <<Set N Lines( 30 ) ),
+				Spacer Box( Size( 0, 6 ) ),
+				H List Box( Button Box( "Save as Markdown...", doea_NS:save_summary() ) )
+			)
+		)
+	);
+	1;
+);
+
+doea_NS:save_summary = Function( {},
+	{Default Local},
+	path = Pick File( "Save summary", doea_NS:sessions_dir, {"Markdown|md", "All Files|*"}, 1, 1, "DOE analysis summary.md" );
+	If( path == "", Return( 0 ) );
+	Save Text File( path, doea_NS:summary_md );
+	1;
+);
+
+//_____ hand-off to DOE Interviewer __________________________________________//
+
+// Factors with their ranges, responses with goals and measured noise, active
+// effects and findings, as a DOE Interviewer session for the next design.
+doea_NS:export_for_interviewer = Function( {},
+	{Default Local},
+	If( doea_NS:busy_guard(), Return( 0 ) );
+	doea_state = doea_NS:state_json;
+	Python Send( doea_state );
+	txt = doea_NS:py( "doea_core.export_interviewer_session(doea_state)" );
+	If( !Is String( txt ), Return( 0 ) );
+	If( txt == "", doea_NS:warn( "Load a DOE table first." ); Return( 0 ) );
+	dir = doea_NS:py( "doea_core.interviewer_sessions_dir()" );
+	If( !Is String( dir ), dir = "" );
+	If( dir == "", dir = doea_NS:sessions_dir );
+	path = Pick File( "Save for DOE Interviewer", dir, {"JSON Files|json", "All Files|*"}, 1, 1, "Next experiment.json" );
+	If( path == "", Return( 0 ) );
+	Save Text File( path, txt );
+	doea_NS:chat_add( "system", "Saved for DOE Interviewer: " || path || ". In DOE Interviewer, use Load session... to plan the next design from what was learned here.", "" );
+	doea_NS:refresh_view( 0 );
+	1;
+);

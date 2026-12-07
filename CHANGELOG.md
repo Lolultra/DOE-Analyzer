@@ -1,5 +1,87 @@
 # Changelog
 
+## Unreleased
+- Export for DOE Interviewer... (bottom row): saves what was learned as a DOE
+  Interviewer session (factors with their ranges, responses with goals and
+  the measured noise, active effects as expected effects, run notes and
+  findings as prior knowledge, the recommended next step). DOE Interviewer
+  opens it with Load session... (tested with DOE Interviewer's own reader).
+- Rules for the last stages, ready for the Profiler step (doea_next): best
+  settings on the edge of the tested range or outside it, low desirability,
+  prediction intervals wider than the response limits; confirmation plan and
+  check of confirmation results against JMP's prediction interval; next
+  experiment (augment to a response surface, extend a range, optimize the
+  active factors after screening, replicate, check the measurement, Bayesian
+  Optimization in JMP Pro, or confirm and document).
+- Import DOE Interviewer session... (DOE table panel): process, objective,
+  expected effects, prior knowledge, factor notes, response goals and the
+  expected noise come into the context the model sees. The objective becomes
+  the goal; the most important response is taken from the importances.
+  Notes in the chat: responses planned but not in the table, goals that
+  differ between table and interview, the expected noise. The import is kept
+  when the table is loaded afterwards.
+- Rule check after a fit: residual noise (RMSE) more than twice the noise
+  expected in the interview -> warning; below half -> note.
+- Data notice: an imported DOE Interviewer session is sent too.
+
+## 0.2.0 - 2026-12-04
+Guide window: load a DOE table, context interview, data check.
+- Load DOE table...: pick an open table (the current one first) or a file.
+  The add-in reads columns, column properties, values, table variables, the
+  table script, the Model script and excluded rows; the table is not changed.
+  The DOE table panel shows the design, the factors and responses with their
+  ranges and goals, and the planned model.
+- Context: the model asks one question at a time about the goal, what
+  happened during the runs, the most important response and the smallest
+  change that matters; answers are kept in the analysis.
+- Continue: goes to the next step. Before the data check the add-in asks
+  what the model may see from this table: results computed by JMP, values of
+  flagged runs, the whole data table (nothing ticked by default). The choice
+  is recorded in the session and the summary; a new table asks again.
+- Data check: rule-based findings in the Checks panel with a confidence
+  banner (low / medium / high); the model explains them and asks about
+  flagged runs.
+- Preview what is sent: the exact analysis section of every request.
+- Summary: Markdown summary of design, context, checks, models, decisions,
+  model used and what was sent; Save as Markdown.
+- Model changes panel (cards with Accept / Reject) ready for the reduction step.
+- Every number in a model reply must be a reference to JMP's results;
+  replies with unknown references, wrong claims or typed statistics are sent
+  back for repair (up to 2 times).
+- Fitting and the later steps follow once tools/probe_jmp.jsl and the
+  recordings have verified the JSL they need.
+
+Analysis core in Python (pure functions with tests):
+- doea_jsl: a tolerant reader for the JSL that JMP writes into tables (Model
+  script, DOE Dialog, table scripts); tested on DOE Interviewer's JMP 19
+  recordings.
+- doea_design: DOE table -> factors (Design Role, Coding, Factor Changes),
+  responses (Response Limits), design type, planned model with its terms
+  (RS, Mixture, Random whole plots), parameter count, effect heredity; Fit
+  Model script with Run written from the table's own Model script; hidden
+  copy script of the table (New Table( ..., Invisible )).
+- doea_checks: data checks (missing settings and results, values outside the
+  design range, mixture sums, replicates and pure error, centre points, error
+  degrees of freedom, unusual runs, skewed responses, split-plot whole plots)
+  and rule checks on a fit (error df, model p, lack of fit, RSquare gap,
+  heredity, outliers, run-order trend), confidence low / medium / high.
+- doea_facts: report tables -> fact sheet per response with references
+  (F1.rsq, F1.T3.p, F1.T3.effect); term labels of reports matched to model
+  terms (coded, centred, categorical levels).
+- doea_model: current model per response; reduction one term at a time
+  (largest p above alpha 0.05, strong heredity, ties: higher order first;
+  random effects, mixture components and kept terms never removed).
+- doea_grounding: references replaced by JMP's values; claims, stray numbers
+  and settings outside the tested ranges are checked.
+- doea_core: load a table, stages, consent (results, flagged runs, whole
+  table), the payload builder (the one place that decides what the model
+  sees), preview, request building, reply processing, view, summary.
+- Prompts: system_analyzer.txt and a compact version for the JMP-provided
+  model.
+- Test fixtures: DOE Interviewer's JMP 19 recordings plus synthetic design
+  tables and a synthetic report (marked as such) until the probe output and
+  the recordings arrive.
+
 ## 0.1.0 - 2026-12-04
 First skeleton, built on DOE Interviewer 1.11.0:
 - Guide window (layout of the design review, option C): chat and answer card

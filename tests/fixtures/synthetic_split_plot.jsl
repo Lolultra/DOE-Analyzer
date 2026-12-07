@@ -1,0 +1,57 @@
+// SYNTHETIC fixture written by the test author in the form of JMP's table script.
+// NOT recorded in JMP. Replace with the owner's recording (design review R1) when it arrives.
+New Table( "Split Plot (synthetic)",
+	Add Rows( 16 ),
+	New Script( "Model",
+		Fit Model(
+			Y( :Strength ),
+			Effects( :Oven Temp, :Coating, :Speed, :Oven Temp * :Coating, :Whole Plots & Random ),
+			Personality( "Standard Least Squares" ),
+			Method( "REML" ),
+			Emphasis( "Effect Screening" )
+		)
+	),
+	New Script( "DOE Dialog",
+		DOE( Custom Design, {Make Design} )
+	),
+	New Column( "Whole Plots",
+		Numeric,
+		"Nominal",
+		Format( "Best", 12 ),
+		Set Values( [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4] )
+	),
+	New Column( "Oven Temp",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Design Role", Design Role( Continuous ) ),
+		Set Property( "Factor Changes", Hard ),
+		Set Property( "Coding", {150, 200} ),
+		Set Values( [150, 150, 150, 150, 200, 200, 200, 200, 200, 200, 200, 200, 150, 150, 150, 150] )
+	),
+	New Column( "Coating",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Design Role", Design Role( Continuous ) ),
+		Set Property( "Factor Changes", Easy ),
+		Set Property( "Coding", {1, 3} ),
+		Set Values( [1, 1, 3, 3, 1, 1, 3, 3, 1, 1, 3, 3, 1, 1, 3, 3] )
+	),
+	New Column( "Speed",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Design Role", Design Role( Continuous ) ),
+		Set Property( "Factor Changes", Easy ),
+		Set Property( "Coding", {10, 20} ),
+		Set Values( [10, 20, 10, 20, 10, 20, 10, 20, 10, 20, 10, 20, 10, 20, 10, 20] )
+	),
+	New Column( "Strength",
+		Numeric,
+		"Continuous",
+		Format( "Best", 12 ),
+		Set Property( "Response Limits", {Goal( Maximize ), Lower( 40 ), Upper( 60 ), Importance( 1 )} ),
+		Set Values( [45.14, 42.86, 47.34, 50.72, 52.77, 52.7, 56.03, 55.43, 51.72, 52.02, 55.16, 54.52, 42.17, 43.1, 47.4, 49.42] )
+	)
+)
